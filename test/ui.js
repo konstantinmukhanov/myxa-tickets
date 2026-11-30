@@ -56,6 +56,15 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   await page.click('#go');
   await page.waitForFunction(() => document.querySelector('#recent').children.length === 2);
 
+  // подарок: третий билет бесплатно
+  await page.click('#mGift');
+  await page.evaluate((c) => window.__next.push('MYXA-' + c), codes[2]);
+  await page.click('#scan');
+  await page.waitForFunction(() => /Подарен/.test(document.querySelector('#cT').textContent));
+  const giftStats = await page.textContent('#stats');
+  await shot('2b-gift');
+  if (!/подарено 1/.test(giftStats)) throw new Error('нет подарка в статистике: ' + giftStats);
+
   // контроль
   await page.click('#mCheck');
   await page.waitForFunction(() => /Прошло/.test(document.querySelector('#stats').textContent));
@@ -81,6 +90,7 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
 
   console.info('pass:', okText.trim().replace(/\s+/g, ' '));
   console.info('dup:', dupText.trim().replace(/\s+/g, ' '));
+  console.info('gift stats:', giftStats);
   console.info('stats after undo:', stats);
   console.info('recent:', (await page.textContent('#recent')).replace(/\s+/g, ' '));
   await browser.close();

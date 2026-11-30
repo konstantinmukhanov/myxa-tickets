@@ -332,6 +332,50 @@ ok('кнопка «Аннулировать»: спрашивает код, по
   assert.strictEqual(sheetRows('Билеты').find((r) => r[0] === findus[8])[4], 'создан');
 });
 
+ok('подарок: бесплатный билет занимает место, но не идёт в кассу', () => {
+  assert.strictEqual(S.sheets['Билеты'].rows[0][11], 'Подарок');
+  botMsg(ADMIN, '/report');
+  const before = lastTg('sendMessage').payload.text.match(/Итого: [^<]+/)[0];
+  const st0 = api(ADMIN, { action: 'stats', show: 'F-1912-13' }).stats;
+  let r = api(KSENIA, { action: 'scan', mode: 'gift', code: findus[9] }).result;
+  assert.strictEqual(r.level, 'ok');
+  assert.strictEqual(r.title, '🎁 Подарен · бесплатно');
+  assert.deepStrictEqual([r.stats.soldPersons, r.stats.giftPersons, r.stats.cash], [st0.soldPersons + 1, 1, st0.cash]);
+  const row = sheetRows('Билеты').find((x) => x[0] === findus[9]);
+  assert.deepStrictEqual([row[4], row[8], row[11]], ['продан', 'Ксения', 'да']);
+  // повторно ни продать, ни подарить
+  r = api(ADMIN, { action: 'scan', mode: 'sell', code: findus[9] }).result;
+  assert.deepStrictEqual([r.level, r.title], ['warn', 'Уже подарен']);
+  assert(r.sub.startsWith('Подарил(а) Ксения'));
+  // на входе пропускается как обычный, с пометкой
+  r = api(KSENIA, { action: 'scan', mode: 'check', show: 'F-1912-13', code: findus[9] }).result;
+  assert.strictEqual(r.title, 'Проходите');
+  assert(r.sub.includes('подарок'));
+  // в отчёте касса та же, подарок посчитан отдельно
+  botMsg(ADMIN, '/report');
+  const rep = lastTg('sendMessage').payload.text;
+  assert(rep.includes(before), rep);
+  assert(rep.includes('подарено: 1 (1 мест)'));
+  assert(rep.includes('🎁 Подарено билетов: 1') && rep.includes('• Ксения: 1'));
+  botMsg(KSENIA, '/shows');
+  assert(lastTg('sendMessage').payload.text.includes('+ подарено 1'));
+});
+
+ok('подарок можно отменить, подаренный — аннулировать', () => {
+  let r = api(ADMIN, { action: 'scan', mode: 'gift', code: findus[10] }).result;
+  assert.strictEqual(r.level, 'ok');
+  r = api(ADMIN, { action: 'undo' }).result;
+  assert.strictEqual(r.title, 'Подарок отменён');
+  let row = sheetRows('Билеты').find((x) => x[0] === findus[10]);
+  assert.deepStrictEqual([row[4], row[7], row[11]], ['создан', '', '']);
+  // теперь его можно продать за деньги
+  r = api(ADMIN, { action: 'scan', mode: 'sell', code: findus[10] }).result;
+  assert.strictEqual(r.title, 'Продан · 2 500 дин.');
+  api(ADMIN, { action: 'scan', mode: 'gift', code: findus[11] });
+  botMsg(ADMIN, '/void ' + findus[11]);
+  assert(lastTg('sendMessage').payload.text.includes('был подарен'));
+});
+
 ok('админ убирает Ксению — доступ пропадает', () => {
   botMsg(ADMIN, '/team');
   botBtn(ADMIN, 'rm|222');

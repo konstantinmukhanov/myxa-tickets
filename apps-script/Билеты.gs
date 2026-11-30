@@ -17,7 +17,7 @@ const TK = {
   SHEET_LOG: 'Билеты · журнал',
   SHEET_TEAM: 'Билеты · команда',
   SHOWS_HEADERS: ['Код', 'Спектакль', 'Дата', 'Время', 'Мест', 'Обычный, дин.', 'Семейный на 4, дин.', 'Площадка', 'Макет', 'Семейный на 3, дин.', 'Адрес', 'Возраст'],
-  TICKETS_HEADERS: ['Код', 'Показ', 'Тип', 'Цена, дин.', 'Статус', 'Партия', 'Создан', 'Продан', 'Продал', 'Прошёл', 'Пропустил'],
+  TICKETS_HEADERS: ['Код', 'Показ', 'Тип', 'Цена, дин.', 'Статус', 'Партия', 'Создан', 'Продан', 'Продал', 'Прошёл', 'Пропустил', 'Подарок'],
   LOG_HEADERS: ['Время', 'chat_id', 'Кто', 'Режим', 'Код', 'Показ', 'Результат', 'Подробности'],
   TEAM_HEADERS: ['chat_id', 'Имя', 'Ник', 'Роль', 'Добавлен', 'Активен'],
   ALPHABET: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', // без 0/O и 1/I
@@ -35,7 +35,7 @@ const TK = {
 };
 
 // индексы колонок (с нуля)
-const TK_T = { code: 0, show: 1, type: 2, price: 3, status: 4, batch: 5, created: 6, sold: 7, soldBy: 8, inAt: 9, inBy: 10 };
+const TK_T = { code: 0, show: 1, type: 2, price: 3, status: 4, batch: 5, created: 6, sold: 7, soldBy: 8, inAt: 9, inBy: 10, gift: 11 };
 const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11 };
 
 // Типы билетов. price — поле показа с ценой; тип без цены у показа не предлагается.
@@ -189,6 +189,11 @@ function tkEnsureSheets_(ss) {
   const head = shows.getRange(1, 1, 1, TK.SHOWS_HEADERS.length).getDisplayValues()[0];
   TK.SHOWS_HEADERS.forEach(function (h, i) {
     if (!String(head[i] || '').trim()) shows.getRange(1, i + 1).setValue(h).setFontWeight('bold');
+  });
+  const tickets = ss.getSheetByName(TK.SHEET_TICKETS);
+  const thead = tickets.getRange(1, 1, 1, TK.TICKETS_HEADERS.length).getDisplayValues()[0];
+  TK.TICKETS_HEADERS.forEach(function (h, i) {
+    if (!String(thead[i] || '').trim()) tickets.getRange(1, i + 1).setValue(h).setFontWeight('bold');
   });
   if (shows.getLastRow() < 2) {
     // Пример: белградский декабрь. Поправьте время и цены под себя.
@@ -375,6 +380,7 @@ function tkFindTicket_(code) {
     soldBy: String(v[TK_T.soldBy]),
     inAt: v[TK_T.inAt],
     inBy: String(v[TK_T.inBy]),
+    gift: String(v[TK_T.gift]).trim() === 'да',
   };
 }
 
@@ -389,7 +395,7 @@ function tkPersons_(typeLabel) {
 function tkStats_(showCode) {
   const sh = tkSheet_(TK.SHEET_TICKETS);
   const last = sh.getLastRow();
-  const st = { created: 0, soldTickets: 0, soldPersons: 0, inPersons: 0, cash: 0, bySeller: {} };
+  const st = { created: 0, soldTickets: 0, soldPersons: 0, giftTickets: 0, giftPersons: 0, inPersons: 0, cash: 0, bySeller: {}, byGiver: {} };
   if (last < 2) return st;
   const c = String(showCode).toUpperCase();
   sh.getRange(2, 1, last - 1, TK.TICKETS_HEADERS.length).getValues().forEach(function (r) {
@@ -399,12 +405,19 @@ function tkStats_(showCode) {
     st.created++;
     if (status === TK.STATUS.SOLD || status === TK.STATUS.IN) {
       const p = tkPersons_(r[TK_T.type]);
-      const price = Number(r[TK_T.price]) || 0;
-      st.soldTickets++;
-      st.soldPersons += p;
-      st.cash += price;
       const who = String(r[TK_T.soldBy]) || '—';
-      st.bySeller[who] = (st.bySeller[who] || 0) + price;
+      if (String(r[TK_T.gift]).trim() === 'да') {
+        // подарок: место занято, денег нет
+        st.giftTickets++;
+        st.giftPersons += p;
+        st.byGiver[who] = (st.byGiver[who] || 0) + 1;
+      } else {
+        const price = Number(r[TK_T.price]) || 0;
+        st.soldTickets++;
+        st.soldPersons += p;
+        st.cash += price;
+        st.bySeller[who] = (st.bySeller[who] || 0) + price;
+      }
       if (status === TK.STATUS.IN) st.inPersons += p;
     }
   });
@@ -416,7 +429,7 @@ function tkLog_(member, mode, code, show, result, details) {
 }
 
 /**
- * Обработка одного скана. mode: 'sell' | 'check'. showCode — выбранный показ (для контроля).
+ * Обработка одного скана. mode: 'sell' | 'gift' | 'check'. 'gift' — отдать билет бесплатно. showCode — выбранный показ (для контроля).
  * Возвращает { level: 'ok'|'warn'|'err', title, sub, ticket?, stats? }.
  */
 function tkScan_(member, mode, showCode, rawText) {
@@ -442,20 +455,22 @@ function tkScan_(member, mode, showCode, rawText) {
       return { level: 'err', title: 'Билет аннулирован', sub: info.code + ' · ' + info.show, ticket: info };
     }
 
-    if (mode === 'sell') {
+    if (mode === 'sell' || mode === 'gift') {
       if (t.status === TK.STATUS.SOLD || t.status === TK.STATUS.IN) {
-        tkLog_(member, mode, code, t.show, 'уже продан', '');
+        tkLog_(member, mode, code, t.show, t.gift ? 'уже подарен' : 'уже продан', '');
         return {
-          level: 'warn', title: 'Уже продан',
-          sub: 'Продал(а) ' + (t.soldBy || '—') + ' в ' + tkHm_(t.sold) + (t.status === TK.STATUS.IN ? '. Уже прошёл на вход.' : '.'),
+          level: 'warn', title: t.gift ? 'Уже подарен' : 'Уже продан',
+          sub: (t.gift ? 'Подарил(а) ' : 'Продал(а) ') + (t.soldBy || '—') + ' в ' + tkHm_(t.sold) + (t.status === TK.STATUS.IN ? '. Уже прошёл на вход.' : '.'),
           ticket: info, stats: tkStatsBrief_(t.show, show),
         };
       }
+      const gift = mode === 'gift';
       sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
       sh.getRange(t.row, TK_T.sold + 1, 1, 2).setValues([[new Date(), member.name]]);
-      tkLog_(member, mode, code, t.show, 'продан', t.price + ' дин.');
+      if (gift) sh.getRange(t.row, TK_T.gift + 1).setValue('да');
+      tkLog_(member, mode, code, t.show, gift ? 'подарен' : 'продан', gift ? 'бесплатно' : t.price + ' дин.');
       return {
-        level: 'ok', title: 'Продан · ' + tkMoney_(t.price) + ' дин.',
+        level: 'ok', title: gift ? '🎁 Подарен · бесплатно' : 'Продан · ' + tkMoney_(t.price) + ' дин.',
         sub: info.show + ' · ' + t.type, ticket: info, stats: tkStatsBrief_(t.show, show),
       };
     }
@@ -467,7 +482,7 @@ function tkScan_(member, mode, showCode, rawText) {
     }
     if (t.status === TK.STATUS.NEW) {
       tkLog_(member, mode, code, t.show, 'не продан', '');
-      return { level: 'err', title: 'Билет не продан', sub: 'Сначала продайте его в режиме «Продажа».', ticket: info };
+      return { level: 'err', title: 'Билет не продан', sub: 'Сначала продайте или подарите его (режим «Продажа» или «Подарок»).', ticket: info };
     }
     if (t.status === TK.STATUS.IN) {
       tkLog_(member, mode, code, t.show, 'повтор', '');
@@ -482,7 +497,7 @@ function tkScan_(member, mode, showCode, rawText) {
     tkLog_(member, mode, code, t.show, 'прошёл', info.persons + ' чел.');
     return {
       level: 'ok', title: info.persons > 1 ? 'Проходите · семейный, ' + info.persons + ' чел.' : 'Проходите',
-      sub: info.show, ticket: info, stats: tkStatsBrief_(t.show, show),
+      sub: info.show + (t.gift ? ' · 🎁 подарок' : ''), ticket: info, stats: tkStatsBrief_(t.show, show),
     };
   } finally {
     lock.releaseLock();
@@ -491,7 +506,8 @@ function tkScan_(member, mode, showCode, rawText) {
 
 function tkStatsBrief_(showCode, show) {
   const st = tkStats_(showCode);
-  return { soldPersons: st.soldPersons, inPersons: st.inPersons, cap: show ? show.cap : 0, cash: st.cash };
+  // soldPersons — все занятые места (проданные и подаренные), giftPersons — из них подаренные
+  return { soldPersons: st.soldPersons + st.giftPersons, giftPersons: st.giftPersons, inPersons: st.inPersons, cap: show ? show.cap : 0, cash: st.cash };
 }
 
 /** Отменить своё последнее действие (продажу или проход) за последние TK.UNDO_MINUTES минут. */
@@ -512,23 +528,24 @@ function tkUndo_(member) {
       if (when < limit) break;
       const result = String(r[6]);
       if (result === 'отменено') break; // последнее действие уже отменено
-      if (result !== 'продан' && result !== 'прошёл') continue;
+      if (result !== 'продан' && result !== 'подарен' && result !== 'прошёл') continue;
       const t = tkFindTicket_(String(r[4]));
       if (!t) break;
       const sh = tkSheet_(TK.SHEET_TICKETS);
       if (result === 'прошёл' && t.status === TK.STATUS.IN) {
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
         sh.getRange(t.row, TK_T.inAt + 1, 1, 2).setValues([['', '']]);
-      } else if (result === 'продан' && t.status === TK.STATUS.SOLD) {
+      } else if ((result === 'продан' || result === 'подарен') && t.status === TK.STATUS.SOLD) {
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.NEW);
         sh.getRange(t.row, TK_T.sold + 1, 1, 2).setValues([['', '']]);
+        sh.getRange(t.row, TK_T.gift + 1).setValue('');
       } else {
         return { level: 'warn', title: 'Не получилось отменить', sub: 'Билет уже изменился после вашего действия.' };
       }
       log.getRange(from + i, 8).setValue(String(r[7] || '') + ' (отменено)');
       tkLog_(member, 'отмена', t.code, t.show, 'отменено', result);
       return {
-        level: 'ok', title: result === 'продан' ? 'Продажа отменена' : 'Проход отменён',
+        level: 'ok', title: result === 'продан' ? 'Продажа отменена' : result === 'подарен' ? 'Подарок отменён' : 'Проход отменён',
         sub: tkPretty_(t.code) + ' · ' + tkShowLabel_(tkShow_(t.show)),
       };
     }
@@ -560,7 +577,7 @@ function tkApi_(e) {
       case 'init':
         return tkJson_({ ok: true, me: { name: member.name, role: member.role }, shows: tkApiShows_(), today: tkToday_() });
       case 'scan':
-        return tkJson_({ ok: true, result: tkScan_(member, req.mode === 'check' ? 'check' : 'sell', req.show || '', req.code) });
+        return tkJson_({ ok: true, result: tkScan_(member, req.mode === 'check' || req.mode === 'gift' ? req.mode : 'sell', req.show || '', req.code) });
       case 'undo':
         return tkJson_({ ok: true, result: tkUndo_(member) });
       case 'stats': {
@@ -774,6 +791,7 @@ function tkHelpText_(m) {
   let s = '<b>Как работать</b>\nВсё есть на кнопках внизу экрана; команды через «/» тоже работают.\n\n' +
     '📷 Сканер (/scan) — открыть сканер. Вверху выберите режим:\n' +
     '• <b>Продажа</b> — сканируйте билет, который отдаёте за наличные;\n' +
+    '• <b>Подарок</b> — билет, который отдаёте бесплатно: место занято, в кассу не идёт;\n' +
     '• <b>Контроль</b> — выберите показ и сканируйте билеты на входе.\n' +
     'Ошиблись — кнопка «Отменить последнее» в сканере (' + TK.UNDO_MINUTES + ' минут).\n\n' +
     '📋 Показы (/shows) — показы и сколько продано.';
@@ -794,7 +812,8 @@ function tkShowsText_() {
   return '<b>Показы</b>\n' + shows.map(function (s) {
     const st = tkStats_(s.code);
     return '\n<b>' + tkEsc_(s.label) + '</b> <code>' + s.code + '</code>\n' +
-      'Продано мест: ' + st.soldPersons + (s.cap ? ' из ' + s.cap : '') + ' · прошло: ' + st.inPersons +
+      'Продано мест: ' + st.soldPersons + (st.giftPersons ? ' + подарено ' + st.giftPersons : '') +
+      (s.cap ? ' из ' + s.cap : '') + ' · прошло: ' + st.inPersons +
       ' · выпущено билетов: ' + st.created;
   }).join('\n');
 }
@@ -803,18 +822,27 @@ function tkReportText_() {
   const shows = tkShows_();
   if (!shows.length) return 'Показов нет.';
   let total = 0;
+  let gifts = 0;
   const sellers = {};
+  const givers = {};
   const lines = shows.map(function (s) {
     const st = tkStats_(s.code);
     total += st.cash;
+    gifts += st.giftTickets;
     Object.keys(st.bySeller).forEach(function (k) { sellers[k] = (sellers[k] || 0) + st.bySeller[k]; });
+    Object.keys(st.byGiver).forEach(function (k) { givers[k] = (givers[k] || 0) + st.byGiver[k]; });
     return '<b>' + tkEsc_(tkShowLabel_(s)) + '</b>\n' +
-      'продано билетов: ' + st.soldTickets + ' (' + st.soldPersons + ' мест) · пришло: ' + st.inPersons +
+      'продано билетов: ' + st.soldTickets + ' (' + st.soldPersons + ' мест)' +
+      (st.giftTickets ? ' · подарено: ' + st.giftTickets + ' (' + st.giftPersons + ' мест)' : '') +
+      ' · пришло: ' + st.inPersons +
       '\nналичными: ' + tkMoney_(st.cash) + ' дин.';
   });
   const sel = Object.keys(sellers).map(function (k) { return '• ' + tkEsc_(k) + ': ' + tkMoney_(sellers[k]) + ' дин.'; });
   return '<b>Бумажные билеты, наличные</b>\n\n' + lines.join('\n\n') +
-    '\n\n<b>Итого: ' + tkMoney_(total) + ' дин.</b>' + (sel.length ? '\nПо продавцам:\n' + sel.join('\n') : '');
+    '\n\n<b>Итого: ' + tkMoney_(total) + ' дин.</b>' + (sel.length ? '\nПо продавцам:\n' + sel.join('\n') : '') +
+    (gifts ? '\n\n🎁 Подарено билетов: ' + gifts + '\n' + Object.keys(givers).map(function (k) {
+      return '• ' + tkEsc_(k) + ': ' + givers[k];
+    }).join('\n') : '');
 }
 
 function tkAskShow_(chatId, kind) {
@@ -845,7 +873,7 @@ function tkVoid_(chatId, member, code) {
     tkSheet_(TK.SHEET_TICKETS).getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.VOID);
     tkLog_(member, 'аннулирование', code, t.show, 'аннулирован', 'был: ' + t.status);
     return tkSend_(chatId, '🚫 Билет ' + tkPretty_(code) + ' аннулирован (' + tkEsc_(tkShowLabel_(tkShow_(t.show))) + ').' +
-      (t.status === TK.STATUS.SOLD ? '\nОн был продан — деньги в отчёте больше не учитываются.' : ''));
+      (t.status === TK.STATUS.SOLD ? (t.gift ? '\nОн был подарен — место снова свободно.' : '\nОн был продан — деньги в отчёте больше не учитываются.') : ''));
   } finally {
     lock.releaseLock();
   }

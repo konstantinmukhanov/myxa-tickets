@@ -21,9 +21,11 @@
     header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
     header h1 { font-size: 18px; margin: 0; }
     header span { color: var(--hint); font-size: 13px; }
-    .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr 1fr; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
     .seg button { border: 0; background: transparent; color: var(--text); padding: 10px; border-radius: 9px; font: 600 15px/1 inherit; }
     .seg button.on { background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+    .seg button.gift.on { background: #8e44ad; color: #fff; }
+    .giftNote { color: #8e44ad; font-weight: 600; }
     label.small { display: block; color: var(--hint); font-size: 13px; margin: 0 0 4px 2px; }
     select, input[type=text] { width: 100%; font: 16px inherit; padding: 11px 12px; border-radius: 10px;
       border: 1px solid rgba(128,128,128,.35); background: var(--bg); color: var(--text); }
@@ -58,6 +60,7 @@
   <div id="app" class="hidden">
     <div class="seg">
       <button id="mSell" type="button">💵 Продажа</button>
+      <button id="mGift" class="gift" type="button">🎁 Подарок</button>
       <button id="mCheck" type="button">🚪 Контроль</button>
     </div>
 
@@ -94,7 +97,7 @@
       get(k) { try { return localStorage.getItem('tk_' + k); } catch (e) { return null; } },
       set(k, v) { try { localStorage.setItem('tk_' + k, v); } catch (e) {} },
     };
-    let mode = store.get('mode') === 'check' ? 'check' : 'sell';
+    let mode = ['check', 'gift'].includes(store.get('mode')) ? store.get('mode') : 'sell';
     let busy = false;
     let shows = [];
     const recent = [];
@@ -126,11 +129,12 @@
 
     function setStats(st) {
       if (!st) { $('stats').textContent = ''; return; }
+      const gifts = st.giftPersons ? ' (из них подарено ' + st.giftPersons + ')' : '';
       if (mode === 'check') {
-        $('stats').innerHTML = 'Прошло <b>' + st.inPersons + '</b> из <b>' + st.soldPersons + '</b> проданных мест' +
+        $('stats').innerHTML = 'Прошло <b>' + st.inPersons + '</b> из <b>' + st.soldPersons + '</b> мест по билетам' + gifts +
           (st.cap ? ' · зал ' + st.cap : '');
       } else {
-        $('stats').innerHTML = 'На этот показ продано <b>' + st.soldPersons + '</b>' + (st.cap ? ' из ' + st.cap : '') + ' мест';
+        $('stats').innerHTML = 'На этот показ занято <b>' + st.soldPersons + '</b>' + (st.cap ? ' из ' + st.cap : '') + ' мест' + gifts;
       }
     }
 
@@ -138,11 +142,13 @@
       mode = m;
       store.set('mode', m);
       $('mSell').classList.toggle('on', m === 'sell');
+      $('mGift').classList.toggle('on', m === 'gift');
       $('mCheck').classList.toggle('on', m === 'check');
       $('showBox').classList.toggle('hidden', m !== 'check');
       $('cont').checked = m === 'check';
       $('card').className = '';
-      $('stats').textContent = m === 'sell' ? 'Сканируйте билет, который отдаёте за наличные.' : '';
+      $('stats').innerHTML = m === 'sell' ? 'Сканируйте билет, который отдаёте за наличные.'
+        : m === 'gift' ? '<span class="giftNote">Сканируйте билет, который дарите: он будет бесплатным, в кассу не идёт.</span>' : '';
       if (m === 'check') loadStats();
     }
 
@@ -193,7 +199,7 @@
     function scan() {
       if (mode === 'check' && !$('show').value) { card('warn', 'Выберите показ', '', ''); return; }
       if (!tg || !tg.showScanQrPopup) { card('err', 'Сканер недоступен', 'Обновите Telegram или введите код вручную.', ''); return; }
-      tg.showScanQrPopup({ text: mode === 'check' ? 'Билет на вход' : 'Продажа: билет' }, (data) => {
+      tg.showScanQrPopup({ text: mode === 'check' ? 'Билет на вход' : mode === 'gift' ? 'Подарок: билет' : 'Продажа: билет' }, (data) => {
         if (!data) return false;
         setTimeout(() => handle(data), 0);
         return true; // закрыть камеру и показать результат
@@ -237,6 +243,7 @@
     }
 
     $('mSell').addEventListener('click', () => setMode('sell'));
+    $('mGift').addEventListener('click', () => setMode('gift'));
     $('mCheck').addEventListener('click', () => setMode('check'));
     $('show').addEventListener('change', () => { store.set('show', $('show').value); $('card').className = ''; loadStats(); });
     $('scan').addEventListener('click', scan);
