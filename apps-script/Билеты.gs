@@ -54,7 +54,14 @@ const TK_TYPES = {
 function tkDoPost(e) {
   const p = (e && e.parameter) || {};
   if (p.tk === 'api') return tkApi_(e);
-  if (p.tk === 'hit') return tkHit_(p);
+  if (p.tk === 'hit') {
+    // поля приходят в теле JSON: Google отклоняет POST на /exec с лишними параметрами в адресе
+    let body = {};
+    try {
+      body = JSON.parse((e.postData && e.postData.contents) || '{}') || {};
+    } catch (err) {}
+    return tkHit_(Object.assign({}, p, body));
+  }
   if (p.tk !== 'bot') return;
   const props = PropertiesService.getScriptProperties();
   if (!p.key || p.key !== props.getProperty('TK_WEBHOOK_KEY')) return;

@@ -47,6 +47,12 @@ ok('счётчик переходов: открытие и нажатие пиш
   assert.strictEqual(rows[2][2], 'HYPERLINK(1)');
   for (let i = 0; i < 50; i++) hit({ ev: 'view', sid: 'spam' });
   assert.strictEqual(sheetRows('Переходы').length, 3 + 40);
+  // как шлёт страница: в адресе только tk=hit, остальное — JSON в теле
+  tk.tkDoPost({ parameter: { tk: 'hit' }, postData: { contents: JSON.stringify({ ev: 'click', src: 'meta', show: 'klaus', slot: '26.12 17:00', sid: 'body1', dev: 'телефон' }) } });
+  const last = sheetRows('Переходы').pop();
+  assert.deepStrictEqual(last.slice(1, 6), ['нажал «Билеты»', 'meta', 'klaus', '26.12 17:00', 'body1']);
+  tk.tkDoPost({ parameter: { tk: 'hit' }, postData: { contents: 'не json' } });
+  assert.strictEqual(sheetRows('Переходы').length, 3 + 40 + 1);
 });
 
 ok('setup: листы, вебхук, команды, меню, ссылка админа', () => {

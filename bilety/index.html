@@ -155,11 +155,10 @@ footer { color: var(--mist); font-size: 13px; text-align: center; }
   if (ref === location.hostname) ref = '';
   var dev = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'телефон' : 'компьютер';
   function send(ev, show, slot) {
-    var url = HIT + '&' + new URLSearchParams({ ev: ev, src: src, show: show || '', slot: slot || '', sid: sid, ref: ref, fb: fb ? '1' : '0', dev: dev }).toString();
-    // так же, как сканер: обычный CORS-запрос с телом text/plain, без cookie
-    var body = '{}';
+    // в адресе только tk=hit, данные — JSON в теле (как у сканера): POST с параметрами в адресе Google отклоняет
+    var body = JSON.stringify({ ev: ev, src: src, show: show || '', slot: slot || '', sid: sid, ref: ref, fb: fb ? '1' : '0', dev: dev });
     try {
-      fetch(url, { method: 'POST', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).catch(function () {});
+      fetch(HIT, { method: 'POST', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).catch(function () {});
     } catch (e) {}
   }
   send('view', location.hash.replace('#', ''));
