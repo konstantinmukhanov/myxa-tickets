@@ -156,9 +156,10 @@ footer { color: var(--mist); font-size: 13px; text-align: center; }
   var dev = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'телефон' : 'компьютер';
   function send(ev, show, slot) {
     var url = HIT + '&' + new URLSearchParams({ ev: ev, src: src, show: show || '', slot: slot || '', sid: sid, ref: ref, fb: fb ? '1' : '0', dev: dev }).toString();
-    // без cookie: с куками вошедшего в Google браузера Apps Script отвечает 400
-    try { fetch(url, { method: 'POST', mode: 'no-cors', credentials: 'omit', keepalive: true, body: '' }); return; } catch (e) {}
-    try { if (navigator.sendBeacon) navigator.sendBeacon(url); } catch (e) {}
+    // как сканер: POST с непустым телом text/plain и без cookie — на пустой POST Apps Script отвечает 400
+    var body = '{}';
+    try { fetch(url, { method: 'POST', mode: 'no-cors', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }); return; } catch (e) {}
+    try { if (navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], { type: 'text/plain' })); } catch (e) {}
   }
   send('view', location.hash.replace('#', ''));
   document.addEventListener('click', function (e) {
