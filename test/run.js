@@ -33,6 +33,22 @@ const ADMIN = { id: 111, first_name: 'Константин', username: 'kmukhano
 const KSENIA = { id: 222, first_name: 'Ксения' };
 const STRANGER = { id: 333, first_name: 'Чужой' };
 
+ok('счётчик переходов: открытие и нажатие пишутся в «Переходы», мусор отбрасывается', () => {
+  const hit = (q) => tk.tkDoPost({ parameter: Object.assign({ tk: 'hit' }, q) });
+  assert.strictEqual(hit({ ev: 'view', src: 'meta', show: 'klaus', sid: 'ab12cd34', ref: 'l.facebook.com', fb: '1', dev: 'телефон' }).content, 'ok');
+  hit({ ev: 'click', src: '', show: 'findus', slot: '19.12 16:00', sid: 'zz99', dev: 'компьютер' });
+  hit({ ev: 'hack', sid: 'x1' });
+  hit({ ev: 'view', sid: '' });
+  hit({ ev: 'click', src: '=HYPERLINK(1)', sid: 'q1' });
+  const rows = sheetRows('Переходы');
+  assert.strictEqual(rows.length, 3);
+  assert.deepStrictEqual(rows[0].slice(1), ['открыл страницу', 'meta', 'klaus', '', 'ab12cd34', 'l.facebook.com', 'да', 'телефон']);
+  assert.deepStrictEqual(rows[1].slice(1, 5), ['нажал «Билеты»', 'без метки', 'findus', '19.12 16:00']);
+  assert.strictEqual(rows[2][2], 'HYPERLINK(1)');
+  for (let i = 0; i < 50; i++) hit({ ev: 'view', sid: 'spam' });
+  assert.strictEqual(sheetRows('Переходы').length, 3 + 40);
+});
+
 ok('setup: листы, вебхук, команды, меню, ссылка админа', () => {
   const link = tk.tkSetup();
   ['Показы', 'Билеты', 'Билеты · журнал', 'Билеты · команда'].forEach((n) => assert(S.sheets[n], n));

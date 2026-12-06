@@ -20,6 +20,9 @@ const TK = {
   TICKETS_HEADERS: ['Код', 'Показ', 'Тип', 'Цена, дин.', 'Статус', 'Партия', 'Создан', 'Продан', 'Продал', 'Прошёл', 'Пропустил', 'Подарок'],
   LOG_HEADERS: ['Время', 'chat_id', 'Кто', 'Режим', 'Код', 'Показ', 'Результат', 'Подробности'],
   TEAM_HEADERS: ['chat_id', 'Имя', 'Ник', 'Роль', 'Добавлен', 'Активен'],
+  SHEET_HITS: 'Переходы',
+  HITS_HEADERS: ['Время', 'Событие', 'Источник', 'Спектакль', 'Показ', 'Сессия', 'Откуда пришёл', 'fbclid', 'Устройство'],
+  HITS_PER_SESSION: 40,
   ALPHABET: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', // без 0/O и 1/I
   CODE_LEN: 8,
   QR_PREFIX: 'MYXA-',
@@ -51,6 +54,7 @@ const TK_TYPES = {
 function tkDoPost(e) {
   const p = (e && e.parameter) || {};
   if (p.tk === 'api') return tkApi_(e);
+  if (p.tk === 'hit') return tkHit_(p);
   if (p.tk !== 'bot') return;
   const props = PropertiesService.getScriptProperties();
   if (!p.key || p.key !== props.getProperty('TK_WEBHOOK_KEY')) return;
@@ -70,6 +74,45 @@ function tkDoPost(e) {
     console.error(err && err.stack ? err.stack : err);
   }
   // ничего не возвращаем — Телеграм получает 200
+}
+
+/**
+ * Счётчик переходов со страницы билетов (bilety/index.html): открытие страницы и нажатие кнопки показа.
+ * Пишет строку в лист «Переходы». Личных данных нет: только метка источника, случайный номер сессии и тип устройства.
+ */
+function tkHit_(p) {
+  const ev = String(p.ev || '');
+  if (ev !== 'view' && ev !== 'click') return;
+  const clean = function (v, n) {
+    return String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n).replace(/^[=+\-@']+/, '');
+  };
+  const sid = String(p.sid || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+  if (!sid) return;
+  const cache = CacheService.getScriptCache();
+  const ck = 'tk_h' + sid;
+  const n = Number(cache.get(ck) || 0);
+  if (n >= TK.HITS_PER_SESSION) return; // защита от накрутки
+  cache.put(ck, String(n + 1), 21600);
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(TK.SHEET_HITS);
+  if (!sh) {
+    sh = ss.insertSheet(TK.SHEET_HITS);
+    sh.getRange(1, 1, 1, TK.HITS_HEADERS.length).setValues([TK.HITS_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange('C:I').setNumberFormat('@'); // «19.12 16:00» — текст, а не дата
+  }
+  sh.appendRow([
+    new Date(),
+    ev === 'view' ? 'открыл страницу' : 'нажал «Билеты»',
+    clean(p.src, 40) || 'без метки',
+    clean(p.show, 20),
+    clean(p.slot, 20),
+    sid,
+    clean(p.ref, 60),
+    p.fb === '1' ? 'да' : '',
+    clean(p.dev, 12),
+  ]);
+  return ContentService.createTextOutput('ok');
 }
 
 /**

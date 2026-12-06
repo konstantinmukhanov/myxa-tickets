@@ -134,5 +134,42 @@ footer { color: var(--mist); font-size: 13px; text-align: center; }
 
   <footer>Билеты продаются на Polako. Спектакли на русском языке.</footer>
 </main>
+<script>
+// Счётчик переходов: открытие страницы и нажатие кнопки показа уходят в таблицу (лист «Переходы»).
+// Источник — метка ?src= в ссылке (например, ?src=meta в рекламе); без метки — «без метки».
+(function () {
+  var HIT = 'https://script.google.com/macros/s/AKfycbxsSUvgjH8zsUwrFAwN3q1uY-R_FeZPDn1v2sjWb8JHcCh8BfxuBrh6zXRiGmVv4wL8XA/exec?tk=hit';
+  var store = null;
+  try { store = window.sessionStorage; } catch (e) {}
+  function get(k) { try { return store && store.getItem(k); } catch (e) { return null; } }
+  function put(k, v) { try { if (store) store.setItem(k, v); } catch (e) {} }
+  var q = new URLSearchParams(location.search);
+  var src = q.get('src') || q.get('utm_source') || get('myxa_src') || '';
+  if (src) put('myxa_src', src);
+  var fb = q.has('fbclid') || get('myxa_fb') === '1';
+  if (fb) put('myxa_fb', '1');
+  var sid = get('myxa_sid');
+  if (!sid) { sid = Math.random().toString(36).slice(2, 10); put('myxa_sid', sid); }
+  var ref = '';
+  try { ref = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
+  if (ref === location.hostname) ref = '';
+  var dev = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'телефон' : 'компьютер';
+  function send(ev, show, slot) {
+    var url = HIT + '&' + new URLSearchParams({ ev: ev, src: src, show: show || '', slot: slot || '', sid: sid, ref: ref, fb: fb ? '1' : '0', dev: dev }).toString();
+    try { if (navigator.sendBeacon && navigator.sendBeacon(url)) return; } catch (e) {}
+    try { fetch(url, { method: 'POST', mode: 'no-cors', keepalive: true }); } catch (e) {}
+  }
+  send('view', location.hash.replace('#', ''));
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a.btn') : null;
+    if (!a) return;
+    var sec = a.closest('section');
+    var day = a.closest('.day');
+    var d = day && day.querySelector('.day-name b');
+    var t = a.querySelector('.t');
+    send('click', sec ? sec.id : '', ((d ? d.textContent.replace(' декабря', '.12') : '') + ' ' + (t ? t.textContent : '')).trim());
+  });
+})();
+</script>
 </body>
 </html>
