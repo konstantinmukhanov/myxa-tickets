@@ -398,6 +398,52 @@ ok('подарок можно отменить, подаренный — анн�
   assert(lastTg('sendMessage').payload.text.includes('был подарен'));
 });
 
+ok('продажа на входе: один скан — продан и прошёл; повтор, другой показ, отмена', () => {
+  const known = new Set(sheetRows('Билеты').map((x) => x[0]));
+  botBtn(ADMIN, 'nc|F-1912-13|regular|6');
+  tk.tkRunJobs();
+  const fresh = sheetRows('Билеты').filter((x) => x[1] === 'F-1912-13' && !known.has(x[0])).map((x) => x[0]);
+  assert.strictEqual(fresh.length, 6);
+  const st0 = api(ADMIN, { action: 'stats', show: 'F-1912-13' }).stats;
+  const c = fresh[0];
+  let r = api(KSENIA, { action: 'scan', mode: 'door', show: 'F-1912-16', code: c }).result;
+  assert.strictEqual(r.title, 'Билет на другой показ');
+  assert.strictEqual(sheetRows('Билеты').find((x) => x[0] === c)[4], 'создан');
+  r = api(KSENIA, { action: 'scan', mode: 'door', show: '', code: c }).result;
+  assert.strictEqual(r.title, 'Выберите показ');
+  r = api(KSENIA, { action: 'scan', mode: 'door', show: 'F-1912-13', code: 'MYXA-' + c }).result;
+  assert.deepStrictEqual([r.level, r.title], ['ok', 'Продан · 2 500 дин. · проходите']);
+  assert.deepStrictEqual([r.stats.inPersons, r.stats.soldPersons, r.stats.cash], [st0.inPersons + 1, st0.soldPersons + 1, st0.cash + 2500]);
+  const row = sheetRows('Билеты').find((x) => x[0] === c);
+  assert.deepStrictEqual([row[4], row[8], row[10]], ['прошёл', 'Ксения', 'Ксения']);
+  assert(row[7] instanceof Date && row[9] instanceof Date);
+  const log = sheetRows('Билеты · журнал').pop();
+  assert.deepStrictEqual([log[3], log[6]], ['door', 'продан и прошёл']);
+  // второй раз — уже прошёл, денег не берём
+  r = api(ADMIN, { action: 'scan', mode: 'door', show: 'F-1912-13', code: c }).result;
+  assert.deepStrictEqual([r.level, r.title], ['err', 'Уже прошёл']);
+  // отмена возвращает билет в «создан» целиком
+  r = api(KSENIA, { action: 'undo' }).result;
+  assert.strictEqual(r.title, 'Продажа и проход отменены');
+  const back = sheetRows('Билеты').find((x) => x[0] === c);
+  assert.deepStrictEqual([back[4], back[7], back[8], back[9], back[10]], ['создан', '', '', '', '']);
+  assert.strictEqual(api(ADMIN, { action: 'stats', show: 'F-1912-13' }).stats.cash, st0.cash);
+  // проданный заранее — просто проходит, второй раз денег не берём
+  api(ADMIN, { action: 'scan', mode: 'sell', code: fresh[1] });
+  r = api(KSENIA, { action: 'scan', mode: 'door', show: 'F-1912-13', code: fresh[1] }).result;
+  assert.deepStrictEqual([r.level, r.title], ['ok', 'Проходите']);
+  assert(r.sub.startsWith('Уже был продан'));
+  assert.strictEqual(sheetRows('Билеты').find((x) => x[0] === fresh[1])[8], 'Константин');
+  // семейный — с числом людей
+  const fam = klausFam[2];
+  r = api(KSENIA, { action: 'scan', mode: 'door', show: 'K-2612-13', code: fam }).result;
+  assert.strictEqual(r.title, 'Продан · 8 000 дин. · проходите');
+  assert(r.sub.endsWith('семейный, 4 чел.'));
+  // аннулированный не продаётся и на входе
+  r = api(KSENIA, { action: 'scan', mode: 'door', show: 'F-1912-13', code: findus[7] }).result;
+  assert.strictEqual(r.title, 'Билет аннулирован');
+});
+
 ok('админ убирает Ксению — доступ пропадает', () => {
   botMsg(ADMIN, '/team');
   botBtn(ADMIN, 'rm|222');

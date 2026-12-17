@@ -88,6 +88,19 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   const stats = await page.textContent('#stats');
   await shot('7-undo');
 
+  // продажа на входе: один скан — продан и прошёл
+  await page.click('#mDoor');
+  await page.waitForFunction(() => /наличными/.test(document.querySelector('#stats').textContent));
+  await shot('8-door-start');
+  await page.evaluate((c) => window.__next.push('MYXA-' + c), codes[4]);
+  await page.click('#scan');
+  await page.waitForFunction(() => /проходите/.test(document.querySelector('#cT').textContent));
+  const doorText = await page.textContent('#card');
+  const doorStats = await page.textContent('#stats');
+  await shot('9-door-sold');
+  if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
+  console.info('door:', doorText.trim().replace(/\s+/g, ' '), '|', doorStats);
+
   console.info('pass:', okText.trim().replace(/\s+/g, ' '));
   console.info('dup:', dupText.trim().replace(/\s+/g, ' '));
   console.info('gift stats:', giftStats);
