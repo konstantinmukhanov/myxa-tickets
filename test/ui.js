@@ -6,6 +6,7 @@ const { install, initData } = require('./gas');
 
 const S = install();
 vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Билеты.gs'), 'utf8') + '\n;globalThis.tk = { tkDoPost, tkSetup, tkRunJobs };');
+globalThis.tkToday_ = () => 20261201; // примеры показов — декабрь 2026
 const TOKEN = '123456:TEST-token';
 Object.assign(S.props, { TK_BOT_TOKEN: TOKEN, WEBAPP_URL: 'https://script.google.com/macros/s/ABC/exec', TK_SCANNER_URL: 'https://example.github.io/tickets.html' });
 let upd = 1;

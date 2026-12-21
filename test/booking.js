@@ -1,0 +1,389 @@
+// Проверка брони (Бронь.gs вместе с Билеты.gs) на имитации Apps Script.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { install, initData } = require('./gas');
+
+const S = install();
+const src = ['Билеты.gs', 'Бронь.gs'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'apps-script', f), 'utf8')).join('\n');
+vm.runInThisContext(src, { filename: 'Билеты.gs+Бронь.gs' });
+
+// часы под управлением теста (время Белграда, декабрь = UTC+1)
+let NOW = 0;
+const at = (s) => { NOW = Utilities.parseDate(s, 'Europe/Belgrade', 'dd.MM.yyyy HH:mm').getTime(); };
+globalThis.rbNowMs_ = () => NOW;
+globalThis.tkToday_ = () => Number(Utilities.formatDate(new Date(NOW), 'Europe/Belgrade', 'yyyyMMdd'));
+
+const TK_TOKEN = '111:TICKETS';
+const RB_TOKEN = '222:REMINDER';
+S.props.TK_BOT_TOKEN = TK_TOKEN;
+S.props.BOT_TOKEN = RB_TOKEN;
+S.props.WEBAPP_URL = 'https://script.google.com/macros/s/ABC/exec';
+S.props.TK_SCANNER_URL = 'https://konstantinmukhanov.github.io/myxa-tickets/';
+
+let upd = 1;
+const tg = (token, method) => S.tg.filter((c) => c.token === token && (!method || c.method === method));
+const lastTo = (token, method, chat) => tg(token, method).filter((c) => !chat || String(c.payload.chat_id) === String(chat)).pop();
+const mark = () => S.tg.length;
+const since = (n, token, method) => S.tg.slice(n).filter((c) => c.token === token && (!method || c.method === method));
+function botMsg(from, text) {
+  return tkDoPost({ parameter: { tk: 'bot', key: S.props.TK_WEBHOOK_KEY }, postData: { contents: JSON.stringify({ update_id: ++upd, message: { chat: { id: from.id, type: 'private' }, from, text } }) } });
+}
+function botBtn(from, data, mid) {
+  return tkDoPost({ parameter: { tk: 'bot', key: S.props.TK_WEBHOOK_KEY }, postData: { contents: JSON.stringify({ update_id: ++upd, callback_query: { id: 'q' + upd, from, data, message: { chat: { id: from.id }, message_id: mid || 77 } } }) } });
+}
+function rb(user, body, token) {
+  // срок подписи проверяется по настоящим часам, поэтому initData — с текущей датой
+  const init = user ? initData(token || RB_TOKEN, user) : '';
+  const out = tkDoPost({ parameter: { tk: 'rb' }, postData: { contents: JSON.stringify(Object.assign({ initData: init }, body)) } });
+  return JSON.parse(out.content);
+}
+const rows = (n) => S.sheets[n].rows.slice(1).filter((r) => r && r.length && r[0] !== '' && r[0] !== undefined);
+const booking = (id) => rows('Брони').find((r) => r[0] === id);
+const answerText = () => tg(TK_TOKEN, 'answerCallbackQuery').pop().payload.text;
+let passed = 0;
+const ok = (name, fn) => {
+  Object.keys(S.cache).forEach((k) => { if (k === 'rb_public' || k.startsWith('rb_rl_')) delete S.cache[k]; });
+  fn(); passed++; console.info('✓ ' + name);
+};
+
+const KOSTYA = { id: 111, first_name: 'Константин', username: 'hd_bonik' };
+const NASTYA = { id: 112, first_name: 'Настя', username: 'mukhanova_illustrator' };
+const KSENIA = { id: 222, first_name: 'Ксения' };
+const ANNA = { id: 901, first_name: 'Анна', last_name: 'Петрова', username: 'anna_p' };
+const IVAN = { id: 902, first_name: 'Иван' }; // без ника
+const OLGA = { id: 903, first_name: 'Ольга', username: 'olga' };
+const BLOCKED = { id: 904, first_name: 'Закрытый', username: 'closed' };
+
+at('20.12.2026 10:00');
+let tgTpl;
+
+ok('настройка: tkSetup + rbSetup — лист «Брони», колонки в «Показах», таймер раз в 10 минут', () => {
+  const admLink = tkSetup();
+  botMsg(KOSTYA, '/start inv_' + admLink.split('inv_')[1]);
+  const l2 = tkSetup();
+  botMsg(NASTYA, '/start inv_' + l2.split('inv_')[1]);
+  botMsg(KOSTYA, '/invite');
+  botBtn(KOSTYA, 'inv|staff');
+  const t = tg(TK_TOKEN, 'editMessageText').pop().payload.text.match(/inv_([A-Z2-9]+)/)[1];
+  botMsg(KSENIA, '/start inv_' + t);
+  const url = rbSetup();
+  assert(S.sheets['Брони']);
+  assert.deepStrictEqual(S.sheets['Брони'].rows[0].slice(0, 3), ['ID', 'Создана', 'Показ']);
+  assert.deepStrictEqual(S.sheets['Показы'].rows[0].slice(12, 15), ['На двоих, дин.', 'Бронь', 'Макет Telegram']);
+  const trig = S.triggers.filter((x) => x.getHandlerFunction() === 'rbTick');
+  assert.strictEqual(trig.length, 1);
+  assert.strictEqual(trig[0].every, 10);
+  rbSetup();
+  assert.strictEqual(S.triggers.filter((x) => x.getHandlerFunction() === 'rbTick').length, 1, 'повторный rbSetup не плодит таймеры');
+  assert.strictEqual(S.props.RB_BOT_USERNAME, 'myxa_reminder_bot');
+  assert.strictEqual(url, 'https://konstantinmukhanov.github.io/myxa-tickets/book/?api=' + encodeURIComponent(S.props.WEBAPP_URL + '?tk=rb'));
+  // показы в студии
+  tgTpl = __makeTgTemplate();
+  const tpl = 'https://docs.google.com/presentation/d/' + tgTpl + '/edit';
+  const studio = (code, date, time) => [code, 'Финдус и Рождество', date, time, 26, 2000, 6400, 'Studio MYXA', '', 5100, 'Нови-Сад, Максима Горког 53, кв. 11', '4–8 лет', 3600, 'да', tpl];
+  const sh = S.sheets['Показы'];
+  [studio('F-2812-16', '28.12.2026', '16:00'), studio('F-2812-18', '28.12.2026', '18:00'), studio('F-3012-16', '30.12.2026', '16:00'), studio('F-3012-18', '30.12.2026', '18:00')]
+    .forEach((r) => sh.appendRow(r));
+});
+
+ok('публичный список: только показы с бронью, свободные места, цены, без имён', () => {
+  const r = rb(null, { action: 'public' });
+  assert(r.ok);
+  assert.strictEqual(r.bot, 'myxa_reminder_bot');
+  assert.strictEqual(r.app, 'afisha');
+  assert.deepStrictEqual(r.shows.map((s) => s.code), ['F-2812-16', 'F-2812-18', 'F-3012-16', 'F-3012-18']);
+  const s = r.shows[0];
+  assert.deepStrictEqual([s.free, s.cap, s.open, s.day, s.weekday, s.time], [26, 26, true, 'пн, 28 декабря', 'понедельник', '16:00']);
+  assert.deepStrictEqual(s.prices, { 1: 2000, 2: 3600, 3: 5100, 4: 6400 });
+  assert.strictEqual(s.closesAt, 'вс, 27 декабря в 16:00');
+  assert(!JSON.stringify(r).includes('Анна'));
+});
+
+ok('без подписи или с подписью чужого бота — отказ', () => {
+  assert.strictEqual(rb(null, { action: 'init' }).error, 'auth');
+  assert.strictEqual(rb(ANNA, { action: 'init' }, TK_TOKEN).error, 'auth');
+  const r = rb(ANNA, { action: 'init' });
+  assert(r.ok);
+  assert.deepStrictEqual(r.me, { name: 'Анна Петрова', nick: '@anna_p' });
+  assert.deepStrictEqual(r.mine, []);
+  assert.strictEqual(r.contacts[0].url, 'https://t.me/hd_bonik');
+});
+
+let annaId;
+ok('бронь: зрителю подтверждение от напоминалки, Константину и Насте — сообщение с кнопками', () => {
+  at('22.12.2026 12:00');
+  const n = mark();
+  const r = rb(ANNA, { action: 'book', show: 'F-2812-16', name: '  Анна ', n: { 1: 1, 3: 1 }, src: 'meta' });
+  assert(r.ok, JSON.stringify(r));
+  annaId = r.booking.id;
+  assert(/^R[A-Z2-9]{5}$/.test(annaId));
+  assert.deepStrictEqual([r.booking.seats, r.booking.sum, r.booking.list], [4, 7100, '1 билет на 1 человека, 1 билет на 3 человек']);
+  assert.strictEqual(r.booking.deadline, 'ср, 23 декабря в 12:00');
+  const row = booking(annaId);
+  assert.deepStrictEqual([row[2], row[3], row[4], row[5], row[6], row[8], row[10], row[11], row[12], row[19]],
+    ['F-2812-16', 'Анна', '@anna_p', '901', 1, 1, 4, 7100, 'ждёт оплаты', 'meta']);
+  const toViewer = since(n, RB_TOKEN, 'sendMessage');
+  assert.strictEqual(toViewer.length, 1);
+  const msg = toViewer[0].payload;
+  assert.strictEqual(String(msg.chat_id), '901');
+  assert(msg.text.startsWith('Здравствуйте, Анна! Вы забронировали билеты на «Финдус и Рождество», понедельник, 28 декабря, в 16:00.'), msg.text);
+  assert(msg.text.includes('4 места, <b>7 100 дин.</b>') && msg.text.includes('до <b>ср, 23 декабря в 12:00</b>'));
+  const kb = msg.reply_markup.inline_keyboard;
+  assert.deepStrictEqual(kb.slice(0, 2).map((x) => x[0].url), ['https://t.me/hd_bonik', 'https://t.me/mukhanova_illustrator']);
+  assert(kb[2][0].web_app.url.endsWith('&view=my'));
+  const team = since(n, TK_TOKEN, 'sendMessage');
+  assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'только администраторы');
+  assert(team[0].payload.text.includes('Анна @anna_p') && team[0].payload.text.includes('Свободно ещё: 22 из 26'));
+  assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['rb|ok|' + annaId, 'rb|x|' + annaId]);
+  assert.strictEqual(team[0].payload.reply_markup.inline_keyboard[1][0].url, 'https://t.me/anna_p');
+  assert.strictEqual(JSON.parse(booking(annaId)[20]).length, 2, 'сообщения команде запомнены');
+  assert.strictEqual(rb(null, { action: 'public' }).shows[0].free, 22);
+});
+
+ok('вторая бронь на тот же показ, больше 6 мест, пустая — отказ', () => {
+  assert.strictEqual(rb(ANNA, { action: 'book', show: 'F-2812-16', name: 'Анна', n: { 1: 1 } }).error, 'exists');
+  assert.strictEqual(rb(IVAN, { action: 'book', show: 'F-2812-16', name: 'Иван', n: { 4: 1, 3: 1 } }).error, 'count');
+  assert.strictEqual(rb(IVAN, { action: 'book', show: 'F-2812-16', name: 'Иван', n: {} }).error, 'count');
+  assert.strictEqual(rb(IVAN, { action: 'book', show: 'F-2812-16', name: '', n: { 1: 1 } }).error, 'name');
+  assert.strictEqual(rb(IVAN, { action: 'book', show: 'F-1912-16', name: 'Иван', n: { 1: 1 } }).error, 'show', 'белградский показ без брони');
+  // на другой показ Анна бронировать может
+  assert(rb(ANNA, { action: 'book', show: 'F-3012-18', name: 'Анна', n: { 2: 1 } }).ok);
+});
+
+ok('формула в имени обезвреживается, без ника — кнопка по id', () => {
+  const r = rb(IVAN, { action: 'book', show: 'F-2812-16', name: '=HYPERLINK("x")', n: { 2: 1 } });
+  assert(r.ok);
+  const row = booking(r.booking.id);
+  assert.strictEqual(row[3], 'HYPERLINK("x")');
+  assert.strictEqual(row[4], '');
+  assert.strictEqual(lastTo(TK_TOKEN, 'sendMessage', 111).payload.reply_markup.inline_keyboard[1][0].url, 'tg://user?id=902');
+  assert.strictEqual(rb(IVAN, { action: 'cancel', id: r.booking.id }).ok, true);
+});
+
+ok('бот не может написать зрителю — бронь не держим', () => {
+  S.blockedChats = ['904'];
+  const r = rb(BLOCKED, { action: 'book', show: 'F-2812-16', name: 'Закрытый', n: { 1: 2 } });
+  assert.strictEqual(r.error, 'write');
+  const row = rows('Брони').filter((x) => x[5] === '904').pop();
+  assert.strictEqual(row[12], 'отменена');
+  assert.strictEqual(rb(null, { action: 'public' }).shows[0].free, 22);
+  S.blockedChats = [];
+});
+
+ok('мест не хватает — честный ответ, сколько осталось', () => {
+  // Ольга берёт 6, ещё четверо по 3 — остаётся 22 − 6 − 12 = 4
+  assert(rb(OLGA, { action: 'book', show: 'F-2812-16', name: 'Ольга', n: { 3: 2 } }).ok);
+  for (let i = 0; i < 4; i++) {
+    assert(rb({ id: 950 + i, first_name: 'Гость' + i }, { action: 'book', show: 'F-2812-16', name: 'Гость ' + i, n: { 3: 1 } }).ok);
+  }
+  const r = rb({ id: 960, first_name: 'Пётр' }, { action: 'book', show: 'F-2812-16', name: 'Пётр', n: { 3: 1, 2: 1 } });
+  assert.deepStrictEqual([r.error, r.free, r.message], ['seats', 4, 'Осталось только 4 места.']);
+});
+
+ok('частые попытки с одного аккаунта ограничены', () => {
+  const u = { id: 970, first_name: 'Спешащий' };
+  let last;
+  for (let i = 0; i < 7; i++) last = rb(u, { action: 'book', show: 'F-3012-16', name: 'x', n: {} });
+  assert.strictEqual(last.error, 'rate');
+});
+
+ok('сотрудник не может выкупать, администратор — да: билеты «продан» в «Билетах», зрителю — картинки', () => {
+  botBtn(KSENIA, 'rb|ok|' + annaId);
+  assert.strictEqual(answerText(), 'Только для администраторов');
+  const n = mark();
+  botBtn(NASTYA, 'rb|ok|' + annaId);
+  assert.strictEqual(answerText(), 'Выкуплено, отправляю билеты');
+  const row = booking(annaId);
+  assert.deepStrictEqual([row[12], row[16]], ['выкуплена', 'Настя']);
+  const codes = row[18].split(' ');
+  assert.strictEqual(codes.length, 2);
+  const tickets = rows('Билеты').filter((t) => t[5] === annaId);
+  assert.deepStrictEqual(tickets.map((t) => [t[1], t[2], t[3], t[4], t[8]]), [
+    ['F-2812-16', 'обычный', 2000, 'продан', 'Настя'],
+    ['F-2812-16', 'семейный (на 3)', 5100, 'продан', 'Настя'],
+  ]);
+  // у обоих администраторов сообщение поменялось
+  const edits = since(n, TK_TOKEN, 'editMessageText');
+  assert.strictEqual(edits.length, 2);
+  assert(edits[0].payload.text.includes('✅ Выкуплено — Настя'));
+  assert.strictEqual(edits[0].payload.reply_markup.inline_keyboard.length, 1, 'кнопки действий убраны');
+  // повторное нажатие
+  botBtn(KOSTYA, 'rb|ok|' + annaId);
+  assert(answerText().startsWith('Уже выкуплена'));
+  assert.strictEqual(rows('Билеты').filter((t) => t[5] === annaId).length, 2);
+  // задание: сообщение и две картинки
+  tkRunJobs();
+  const paid = lastTo(RB_TOKEN, 'sendMessage', 901).payload;
+  assert(paid.text.startsWith('Спасибо! Билеты на «Финдус и Рождество» пн, 28 декабря в 16:00 выкуплены.'));
+  assert(paid.text.includes('Нови-Сад, Максима Горког 53, кв. 11 — на домофоне MUKHANOV, поднимайтесь на последний этаж'));
+  assert(paid.text.includes('Накануне пришлём напоминание'));
+  assert(paid.reply_markup.inline_keyboard[0][0].url.includes('google.com/maps'));
+  const photos = since(n, RB_TOKEN, 'sendPhoto');
+  assert.strictEqual(photos.length, 2);
+  assert.strictEqual(photos[0].payload.photo.kind, 'png-ticket');
+  assert.strictEqual(photos[1].payload.caption, 'Финдус и Рождество · 28.12, 16:00 · билет на 3 человек · код ' + codes[1].slice(0, 4) + '-' + codes[1].slice(4));
+  // в копии макета: два слайда, метки заменены, QR вставлен, копия в корзине
+  const copy = Object.values(S.files).find((f) => f.title && f.title.startsWith('Билеты Telegram'));
+  assert.strictEqual(copy.pres.slides.length, 2);
+  assert(copy.trashed);
+  const texts = copy.pres.slides[1].shapes.map((s) => s.text);
+  assert(texts.includes('Финдус и Рождество') && texts.includes('пн, 28 декабря · 16:00') && texts.includes('Билет на 3 человек'));
+  assert(texts.includes(codes[1].slice(0, 4) + '-' + codes[1].slice(4)));
+  assert(copy.pres.slides.every((sl) => sl.shapes.some((s) => s.replacedWith && s.replacedWith.url.includes('MYXA-'))));
+  assert(lastTo(TK_TOKEN, 'sendMessage', 112).payload.text.startsWith('🎟 Билеты отправлены: Анна'));
+  // билет проходит на входе обычным сканером
+  const r = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'check', show: 'F-2812-16', code: 'MYXA-' + codes[1] }) } }).content).result;
+  assert.strictEqual(r.title, 'Проходите · семейный, 3 чел.');
+  assert.strictEqual(r.stats.soldPersons, 4);
+});
+
+ok('мои брони: выкупленная и ждущая видны, выкупленную отменить нельзя', () => {
+  const r = rb(ANNA, { action: 'init' });
+  assert.deepStrictEqual(r.mine.map((b) => [b.show, b.status, b.paid]), [['F-2812-16', 'выкуплена', true], ['F-3012-18', 'ждёт оплаты', false]]);
+  const c = rb(ANNA, { action: 'cancel', id: annaId });
+  assert.strictEqual(c.error, 'state');
+  assert.strictEqual(rb(OLGA, { action: 'cancel', id: r.mine[1].id }).error, 'not_found', 'чужую бронь отменить нельзя');
+});
+
+ok('если картинка не собралась — простой QR и предупреждение команде', () => {
+  const gid = rows('Брони').find((x) => x[3] === 'Гость 0')[0];
+  S.failThumbs = true;
+  botBtn(KOSTYA, 'rb|ok|' + gid);
+  const n = mark();
+  tkRunJobs();
+  S.failThumbs = false;
+  const photo = since(n, RB_TOKEN, 'sendPhoto');
+  assert.strictEqual(photo.length, 1);
+  assert.strictEqual(photo[0].payload.photo.kind, 'png');
+  assert(lastTo(TK_TOKEN, 'sendMessage', 111).payload.text.includes('Картинка билета не собралась'));
+});
+
+ok('отмена командой — с подтверждением', () => {
+  const gid = rows('Брони').find((x) => x[3] === 'Гость 1')[0];
+  botBtn(KOSTYA, 'rb|x|' + gid, 501);
+  const conf = tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload;
+  assert.deepStrictEqual(conf.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['rb|xx|' + gid, 'rb|back|' + gid]);
+  assert.strictEqual(booking(gid)[12], 'ждёт оплаты', 'без подтверждения ничего не происходит');
+  botBtn(KOSTYA, 'rb|back|' + gid, 501);
+  assert.strictEqual(tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard[0][0].callback_data, 'rb|ok|' + gid);
+  botBtn(KOSTYA, 'rb|xx|' + gid, 501);
+  assert.strictEqual(booking(gid)[12], 'отменена');
+  assert(lastTo(RB_TOKEN, 'sendMessage', 951).payload.text.includes('отменена'));
+});
+
+ok('зритель отменяет сам — места возвращаются, команде сообщение', () => {
+  const gid = rows('Брони').find((x) => x[3] === 'Гость 2')[0];
+  const before = rb(null, { action: 'public' }).shows[0].free;
+  delete S.cache.rb_public;
+  const n = mark();
+  assert(rb({ id: 952, first_name: 'Гость2' }, { action: 'cancel', id: gid }).ok);
+  assert.strictEqual(booking(gid)[12], 'отменена');
+  assert.strictEqual(rb(null, { action: 'public' }).shows[0].free, before + 3);
+  assert(since(n, TK_TOKEN, 'sendMessage').some((c) => c.payload.text.startsWith('✖ Зритель отменил бронь')));
+  assert(since(n, TK_TOKEN, 'editMessageText').length === 2);
+});
+
+ok('таймер: напоминание о сроке за 3 часа один раз, потом бронь снимается', () => {
+  const oid = rows('Брони').find((x) => x[3] === 'Ольга')[0];
+  at('23.12.2026 08:00');
+  let n = mark();
+  rbTick();
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').length, 0, 'рано');
+  at('23.12.2026 09:05');
+  rbTick();
+  const rem = since(n, RB_TOKEN, 'sendMessage');
+  assert(rem.length >= 1 && rem.every((c) => c.payload.text.includes('действует до <b>ср, 23 декабря в 12:00</b>')));
+  assert(rem.some((c) => String(c.payload.chat_id) === '903'));
+  n = mark();
+  rbTick();
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').length, 0, 'второй раз не напоминает');
+  at('23.12.2026 12:00');
+  rbTick();
+  assert.strictEqual(booking(oid)[12], 'истекла');
+  const exp = since(n, RB_TOKEN, 'sendMessage').find((c) => String(c.payload.chat_id) === '903').payload;
+  assert(exp.text.includes('снята') && exp.text.includes('забронируйте заново'));
+  assert(exp.reply_markup.inline_keyboard[0][0].web_app.url.includes('book/'));
+  assert(since(n, TK_TOKEN, 'sendMessage').some((c) => c.payload.text.startsWith('⌛ Бронь снята по сроку') && c.payload.text.includes('Ольга')));
+  // снятую по сроку выкупить нельзя
+  botBtn(KOSTYA, 'rb|ok|' + oid);
+  assert(answerText().includes('снята по сроку'));
+});
+
+ok('бронь закрывается за 24 часа, срок выкупа — не позже чем за 2 часа до начала', () => {
+  at('27.12.2026 15:00');
+  const r = rb(OLGA, { action: 'book', show: 'F-2812-16', name: 'Ольга', n: { 1: 1 } });
+  assert(r.ok);
+  assert.strictEqual(r.booking.deadline, 'пн, 28 декабря в 14:00');
+  at('27.12.2026 16:00');
+  assert.strictEqual(rb(IVAN, { action: 'book', show: 'F-2812-16', name: 'Иван', n: { 1: 1 } }).error, 'closed');
+  const pub = rb(null, { action: 'public' }).shows;
+  assert.deepStrictEqual(pub.map((s) => s.open), [false, true, true, true]); // 18:00 закрывается в 18:00 накануне
+});
+
+ok('/bron — сводка по показам студии', () => {
+  botMsg(KOSTYA, '🎫 Брони');
+  const t = lastTo(TK_TOKEN, 'sendMessage', 111).payload.text;
+  assert(t.startsWith('<b>Брони на показы в студии</b>'));
+  assert(t.includes('Финдус и Рождество, пн, 28 декабря в 16:00'));
+  assert(/Продано мест: 7 · ждут оплаты: 1 · свободно: 18 из 26 · бронь закрыта/.test(t), t);
+  assert(t.includes('• Ольга @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));
+  botMsg(KSENIA, '/bron');
+  assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('администраторы'));
+});
+
+ok('напоминание накануне в 18:00: «завтра», адрес, опоздания; один раз', () => {
+  at('27.12.2026 17:50');
+  let n = mark();
+  rbTick();
+  assert(!since(n, RB_TOKEN, 'sendMessage').some((c) => c.payload.text.includes('Напоминаем')));
+  at('27.12.2026 18:00');
+  rbTick();
+  const day = since(n, RB_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('Напоминаем'));
+  assert.deepStrictEqual(day.map((c) => String(c.payload.chat_id)).sort(), ['901', '950']);
+  const t = day.find((c) => String(c.payload.chat_id) === '901').payload;
+  assert(t.text.startsWith('Здравствуйте, Анна! Напоминаем, что завтра, пн, 28 декабря, в 16:00 ждём вас на спектакль «Финдус и Рождество» в студии МУХА.'));
+  assert(t.text.includes('ВНИМАНИЕ: не опаздывайте!') && t.text.includes('не сможем вас впустить'));
+  assert(t.reply_markup.inline_keyboard[0][0].url.includes('Maksima%20Gorkog'));
+  n = mark();
+  rbTick();
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('Напоминаем')).length, 0);
+});
+
+ok('выкуп после 18:00 накануне: правила сразу в сообщении, отдельного напоминания нет', () => {
+  const oid = rows('Брони').filter((x) => x[3] === 'Ольга').pop()[0];
+  at('27.12.2026 21:00');
+  botBtn(KOSTYA, 'rb|ok|' + oid);
+  const n = mark();
+  tkRunJobs();
+  const paid = since(n, RB_TOKEN, 'sendMessage').find((c) => String(c.payload.chat_id) === '903').payload;
+  assert(paid.text.includes('после начала спектакля мы уже не сможем вас впустить') && !paid.text.includes('Накануне пришлём'));
+  rbTick();
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('Напоминаем')).length, 0);
+  // в день спектакля напоминание говорит «сегодня»
+  const tx = rbTextDayBefore_({ name: 'Ольга' }, tkShow_('F-2812-16'), rbStart_(tkShow_('F-2812-16')));
+  assert(tx.includes('завтра'));
+  at('28.12.2026 09:00');
+  assert(rbTextDayBefore_({ name: 'Ольга' }, tkShow_('F-2812-16'), rbStart_(tkShow_('F-2812-16'))).includes('сегодня'));
+});
+
+ok('прошедшие показы пропадают из афиши; билеты «на двоих» выпускаются и бумажными', () => {
+  at('28.12.2026 16:00');
+  assert.deepStrictEqual(rb(null, { action: 'public' }).shows.map((s) => s.code), ['F-2812-18', 'F-3012-16', 'F-3012-18']);
+  S.sheets['Показы'].rows.forEach((r, i) => { if (i && String(r[0]).startsWith('F-2812')) r[8] = 'https://docs.google.com/presentation/d/' + __makeTemplate(6) + '/edit'; });
+  botBtn(KOSTYA, 'n|F-2812-18');
+  const kb = tg(TK_TOKEN, 'editMessageText').pop().payload.reply_markup.inline_keyboard.map((r) => r[0].text);
+  assert.deepStrictEqual(kb, ['Обычные · 2 000 дин.', 'На двоих · 3 600 дин.', 'Семейные на 3 · 5 100 дин.', 'Семейные на 4 · 6 400 дин.']);
+  botBtn(KOSTYA, 'nc|F-2812-18|pair|6');
+  tkRunJobs();
+  const pair = rows('Билеты').filter((t) => t[1] === 'F-2812-18' && t[2] === 'на двоих (на 2)');
+  assert.strictEqual(pair.length, 6);
+  const r = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'door', show: 'F-2812-18', code: pair[0][0] }) } }).content).result;
+  assert.strictEqual(r.title, 'Продан · 3 600 дин. · проходите');
+  assert(r.sub.endsWith('семейный, 2 чел.'));
+});
+
+console.info('\nБронь: все проверки пройдены: ' + passed);
+const errs = S.logs.filter((l) => l.startsWith('ERR'));
+console.info('Ошибок в журнале скрипта: ' + errs.length + (errs.length ? '\n' + errs.join('\n') : ''));

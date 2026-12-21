@@ -7,6 +7,9 @@ const { install, initData } = require('./gas');
 const S = install();
 vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Билеты.gs'), 'utf8') + '\n;globalThis.tk = { tkDoPost, tkSetup, tkRunJobs, tkNormCode_, tkVerifyInitData_ };', { filename: 'Билеты.gs' });
 
+// примеры показов — декабрь 2026: «сегодня» для тестов фиксируем на 1 декабря
+globalThis.tkToday_ = () => 20261201;
+
 const TOKEN = '123456:TEST-token';
 S.props.TK_BOT_TOKEN = TOKEN;
 S.props.WEBAPP_URL = 'https://script.google.com/macros/s/ABC/exec';

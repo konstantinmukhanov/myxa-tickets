@@ -4,6 +4,18 @@ const crypto = require('crypto');
 const toSigned = (buf) => Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
 const toBuf = (arr) => Buffer.from(arr.map((b) => (b + 256) % 256));
 
+// «dd.MM.yyyy HH:mm» в часовом поясе tz → Date
+function parseDate(str, tz, pattern) {
+  if (pattern !== 'dd.MM.yyyy HH:mm') throw new Error('parseDate: pattern ' + pattern);
+  const m = String(str).match(/^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}):(\d{2})$/);
+  if (!m) throw new Error('parseDate: ' + str);
+  const guess = Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  // смещение пояса в этот момент
+  const shown = fmtDate(new Date(guess), tz, 'yyyy-MM-dd HH:mm').match(/^(\d+)-(\d+)-(\d+) (\d+):(\d+)$/);
+  const asUtc = Date.UTC(+shown[1], +shown[2] - 1, +shown[3], +shown[4], +shown[5]);
+  return new Date(guess - (asUtc - guess));
+}
+
 function fmtDate(d, tz, pattern) {
   const parts = {};
   new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -72,6 +84,7 @@ function install() {
   g.LockService = { getDocumentLock: () => lock, getScriptLock: () => lock };
   g.Utilities = {
     formatDate: fmtDate,
+    parseDate,
     getUuid: () => crypto.randomUUID(),
     newBlob: (s) => ({ getBytes: () => toSigned(Buffer.from(String(s), 'utf8')) }),
     computeHmacSha256Signature: (value, key) => toSigned(crypto.createHmac('sha256', toBuf(key)).update(toBuf(value)).digest()),
@@ -80,15 +93,32 @@ function install() {
   g.ScriptApp = {
     getProjectTriggers: () => state.triggers,
     deleteTrigger: (t) => { state.triggers = state.triggers.filter((x) => x !== t); },
-    newTrigger: (fn) => ({ timeBased: () => ({ after: () => ({ create: () => { const t = { getHandlerFunction: () => fn }; state.triggers.push(t); return t; } }) }) }),
+    getOAuthToken: () => 'OAUTH',
+    newTrigger: (fn) => {
+      const mk = (every) => ({ create: () => { const t = { getHandlerFunction: () => fn, every }; state.triggers.push(t); return t; } });
+      return { timeBased: () => ({ after: () => mk(0), everyMinutes: (n) => mk(n) }) };
+    },
   };
   g.UrlFetchApp = {
     fetch: (url, opts) => {
+      opts = opts || {};
+      if (url.startsWith('https://slides.googleapis.com/')) {
+        state.thumbs = (state.thumbs || 0) + 1;
+        if (state.failThumbs) return { getResponseCode: () => 500, getContentText: () => '{}' };
+        const page = url.match(/pages\/([^/]+)\/thumbnail/)[1];
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ contentUrl: 'https://lh.test/' + page }) };
+      }
+      if (url.startsWith('https://lh.test/')) {
+        return { getBlob: () => ({ kind: 'png-ticket', url, setName(n) { this.name = n; return this; } }) };
+      }
+      const tok = (url.match(/\/bot([^/]+)\//) || [])[1];
       const method = url.split('/').pop();
       const payload = typeof opts.payload === 'string' ? JSON.parse(opts.payload) : opts.payload;
-      state.tg.push({ method, payload });
+      state.tg.push({ method, payload, token: tok });
       let result = true;
-      if (method === 'getMe') result = { username: 'myxa_tickets_bot' };
+      if (method === 'getMe') result = { username: tok === state.props.BOT_TOKEN ? 'myxa_reminder_bot' : 'myxa_tickets_bot' };
+      const blocked = state.blockedChats && payload && state.blockedChats.includes(String(payload.chat_id));
+      if (blocked && tok === state.props.BOT_TOKEN) return { getContentText: () => JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked' }) };
       if (method === 'sendMessage') result = { message_id: state.tg.length };
       if (state.tgResults[method]) return { getContentText: () => JSON.stringify(state.tgResults[method]) };
       return { getContentText: () => JSON.stringify({ ok: true, result }) };
@@ -97,6 +127,7 @@ function install() {
   };
   // Презентации и Диск
   let fileSeq = 0;
+  let objSeq = 0;
   const makeShape = (text) => ({
     text, replacedWith: null,
     getPageElementType: () => 'SHAPE', asShape() { return this; },
@@ -105,7 +136,8 @@ function install() {
   });
   const makeSlide = (shapes, pres) => {
     const slide = {
-      shapes, pres, replaced: [],
+      shapes, pres, replaced: [], oid: 'p' + ++objSeq,
+      getObjectId: () => slide.oid,
       getPageElements: () => slide.shapes,
       duplicate() {
         const copy = makeSlide(slide.shapes.map((s) => makeShape(s.text)), pres);
@@ -116,6 +148,14 @@ function install() {
       remove() { pres.slides.splice(pres.slides.indexOf(slide), 1); },
     };
     return slide;
+  };
+  g.__makeTgTemplate = () => {
+    const id = 'TGT' + 'x'.repeat(30);
+    const shapes = ['{{СПЕКТАКЛЬ}}', '{{ДАТА}} · {{ВРЕМЯ}}', '{{QR}}', '{{КОД}}', '{{БИЛЕТ}}', '{{АДРЕС}}', 'Покажите этот QR на входе'].map(makeShape);
+    const pres = { slides: [], saved: false };
+    pres.slides.push(makeSlide(shapes, pres));
+    state.files[id] = { pres };
+    return id;
   };
   g.__makeTemplate = (perPage, extraSlides) => {
     const id = 'TPL' + 'x'.repeat(30);

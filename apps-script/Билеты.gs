@@ -9,6 +9,8 @@
  *
  * В «Бот.gs» первой строкой функции doPost должно стоять:
  *   if (e && e.parameter && e.parameter.tk) return tkDoPost(e);
+ *
+ * Бронь на показы в студии — в «Бронь.gs» (имена rb / RB_); её запросы приходят сюда же с ?tk=rb.
  */
 
 const TK = {
@@ -16,7 +18,8 @@ const TK = {
   SHEET_TICKETS: 'Билеты',
   SHEET_LOG: 'Билеты · журнал',
   SHEET_TEAM: 'Билеты · команда',
-  SHOWS_HEADERS: ['Код', 'Спектакль', 'Дата', 'Время', 'Мест', 'Обычный, дин.', 'Семейный на 4, дин.', 'Площадка', 'Макет', 'Семейный на 3, дин.', 'Адрес', 'Возраст'],
+  SHOWS_HEADERS: ['Код', 'Спектакль', 'Дата', 'Время', 'Мест', 'Обычный, дин.', 'Семейный на 4, дин.', 'Площадка', 'Макет', 'Семейный на 3, дин.', 'Адрес', 'Возраст',
+    'На двоих, дин.', 'Бронь', 'Макет Telegram'],
   TICKETS_HEADERS: ['Код', 'Показ', 'Тип', 'Цена, дин.', 'Статус', 'Партия', 'Создан', 'Продан', 'Продал', 'Прошёл', 'Пропустил', 'Подарок'],
   LOG_HEADERS: ['Время', 'chat_id', 'Кто', 'Режим', 'Код', 'Показ', 'Результат', 'Подробности'],
   TEAM_HEADERS: ['chat_id', 'Имя', 'Ник', 'Роль', 'Добавлен', 'Активен'],
@@ -39,11 +42,12 @@ const TK = {
 
 // индексы колонок (с нуля)
 const TK_T = { code: 0, show: 1, type: 2, price: 3, status: 4, batch: 5, created: 6, sold: 7, soldBy: 8, inAt: 9, inBy: 10, gift: 11 };
-const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11 };
+const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11, pricePair: 12, book: 13, tgTpl: 14 };
 
 // Типы билетов. price — поле показа с ценой; тип без цены у показа не предлагается.
 const TK_TYPES = {
   regular: { label: 'обычный', button: 'Обычные', persons: 1, price: 'priceReg' },
+  pair: { label: 'на двоих (на 2)', button: 'На двоих', persons: 2, price: 'pricePair' },
   family3: { label: 'семейный (на 3)', button: 'Семейные на 3', persons: 3, price: 'priceFam3' },
   family: { label: 'семейный (на 4)', button: 'Семейные на 4', persons: 4, price: 'priceFam' },
 };
@@ -54,6 +58,7 @@ const TK_TYPES = {
 function tkDoPost(e) {
   const p = (e && e.parameter) || {};
   if (p.tk === 'api') return tkApi_(e);
+  if (p.tk === 'rb') return rbApi_(e); // бронь в студии («Бронь.gs»)
   if (p.tk === 'hit') {
     // поля приходят в теле JSON: Google отклоняет POST на /exec с лишними параметрами в адресе
     let body = {};
@@ -162,6 +167,7 @@ function tkSetup() {
       { command: 'new', description: 'Выпустить билеты (админ)' },
       { command: 'preview', description: 'Образец билетов по макету (админ)' },
       { command: 'report', description: 'Отчёт по продажам (админ)' },
+      { command: 'bron', description: 'Брони на показы в студии (админ)' },
       { command: 'invite', description: 'Пригласить сотрудника (админ)' },
       { command: 'team', description: 'Команда (админ)' },
       { command: 'help', description: 'Помощь' },
@@ -286,6 +292,9 @@ function tkShows_() {
         priceReg: Number(String(r[TK_S.priceReg]).replace(/[^\d]/g, '')) || 0,
         priceFam: Number(String(r[TK_S.priceFam]).replace(/[^\d]/g, '')) || 0,
         priceFam3: Number(String(r[TK_S.priceFam3] || '').replace(/[^\d]/g, '')) || 0,
+        pricePair: Number(String(r[TK_S.pricePair] || '').replace(/[^\d]/g, '')) || 0,
+        book: /^(да|yes|1)$/i.test(String(r[TK_S.book] || '').trim()),
+        tgTpl: String(r[TK_S.tgTpl] || '').trim(),
         venue: String(r[TK_S.venue]).trim(),
         addr: String(r[TK_S.addr] || '').trim(),
         age: String(r[TK_S.age] || '').trim(),
@@ -436,9 +445,9 @@ function tkFindTicket_(code) {
 
 function tkPersons_(typeLabel) {
   const s = String(typeLabel);
-  if (s.indexOf('семейный') !== 0) return 1;
   const m = s.match(/на (\d+)/);
-  return m ? Number(m[1]) : 4;
+  if (m) return Number(m[1]);
+  return s.indexOf('семейный') === 0 ? 4 : 1;
 }
 
 /** Сводка по показу: проданные и прошедшие места, сумма. */
@@ -693,9 +702,9 @@ function tkApiShows_() {
 }
 
 /** Проверка подписи Telegram Mini App. Возвращает пользователя или null. */
-function tkVerifyInitData_(initData) {
+function tkVerifyInitData_(initData, tokenProp) {
   if (!initData || typeof initData !== 'string') return null;
-  const token = PropertiesService.getScriptProperties().getProperty('TK_BOT_TOKEN');
+  const token = PropertiesService.getScriptProperties().getProperty(tokenProp || 'TK_BOT_TOKEN');
   if (!token) return null;
   const pairs = {};
   initData.split('&').forEach(function (part) {
@@ -776,11 +785,12 @@ const TK_MENU = {
   '📷 Сканер': 'scan', '📋 Показы': 'shows', '❓ Помощь': 'help',
   '🖨 Выпустить': 'new', '🧪 Образец': 'preview', '📊 Отчёт': 'report',
   '🚫 Аннулировать': 'void', '👥 Команда': 'team', '➕ Пригласить': 'invite',
+  '🎫 Брони': 'bron',
 };
 
 function tkMenuKeyboard_(member) {
   const rows = tkIsAdmin_(member)
-    ? [['📷 Сканер', '📋 Показы'], ['🖨 Выпустить', '🧪 Образец'], ['📊 Отчёт', '🚫 Аннулировать'], ['👥 Команда', '➕ Пригласить', '❓ Помощь']]
+    ? [['📷 Сканер', '📋 Показы', '🎫 Брони'], ['🖨 Выпустить', '🧪 Образец'], ['📊 Отчёт', '🚫 Аннулировать'], ['👥 Команда', '➕ Пригласить', '❓ Помощь']]
     : [['📷 Сканер', '📋 Показы'], ['❓ Помощь']];
   return {
     keyboard: rows.map(function (r) { return r.map(function (t) { return { text: t }; }); }),
@@ -849,6 +859,9 @@ function tkHandleUpdate_(update) {
     case 'report':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Отчёт доступен администраторам.');
       return tkSend_(chatId, tkReportText_());
+    case 'bron':
+      if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Брони видят администраторы.');
+      return tkSend_(chatId, rbSummaryText_());
     case 'new':
     case 'preview':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Выпускать билеты могут администраторы.');
@@ -893,6 +906,7 @@ function tkHelpText_(m) {
       '🖨 Выпустить (/new) — билеты в PDF для печати\n' +
       '🧪 Образец (/preview) — пробный лист по макету, без выпуска\n' +
       '📊 Отчёт (/report) — продажи и наличные\n' +
+      '🎫 Брони (/bron) — брони на показы в студии: продано, ждут оплаты, свободно\n' +
       '🚫 Аннулировать (/void) — потерянный билет\n' +
       '➕ Пригласить (/invite) · 👥 Команда (/team)';
   }
@@ -981,6 +995,9 @@ function tkHandleCallback_(q) {
   const parts = String(q.data || '').split('|');
   const admin = tkIsAdmin_(member);
   switch (parts[0]) {
+    case 'rb': // кнопки под сообщениями о бронях
+      if (!admin) return answer('Только для администраторов');
+      return rbStaffCallback_(q, member, parts, answer);
     case 'n': // показ выбран → тип
     case 'p': {
       if (!admin) return answer('Только для администраторов');
@@ -1142,6 +1159,7 @@ function tkFolder_() {
 }
 
 function tkRunJob_(job) {
+  if (job.kind === 'rbtickets') return rbSendTickets_(job); // билеты по выкупленной брони («Бронь.gs»)
   const show = tkShow_(job.show);
   if (!show) throw new Error('Показ ' + job.show + ' не найден.');
   const tplId = tkTemplateId_(show.tpl);
