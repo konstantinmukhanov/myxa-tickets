@@ -789,9 +789,10 @@ const TK_MENU = {
 };
 
 function tkMenuKeyboard_(member) {
+  const booker = typeof rbIsBooker_ === 'function' && rbIsBooker_(member);
   const rows = tkIsAdmin_(member)
     ? [['📷 Сканер', '📋 Показы', '🎫 Брони'], ['🖨 Выпустить', '🧪 Образец'], ['📊 Отчёт', '🚫 Аннулировать'], ['👥 Команда', '➕ Пригласить', '❓ Помощь']]
-    : [['📷 Сканер', '📋 Показы'], ['❓ Помощь']];
+    : booker ? [['📷 Сканер', '📋 Показы', '🎫 Брони'], ['❓ Помощь']] : [['📷 Сканер', '📋 Показы'], ['❓ Помощь']];
   return {
     keyboard: rows.map(function (r) { return r.map(function (t) { return { text: t }; }); }),
     resize_keyboard: true, is_persistent: true,
@@ -860,7 +861,7 @@ function tkHandleUpdate_(update) {
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Отчёт доступен администраторам.');
       return tkSend_(chatId, tkReportText_());
     case 'bron':
-      if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Брони видят администраторы.');
+      if (!rbIsBooker_(member)) return tkSend_(chatId, 'Брони ведут Константин и Настя.');
       return tkSend_(chatId, rbSummaryText_());
     case 'new':
     case 'preview':
@@ -996,7 +997,7 @@ function tkHandleCallback_(q) {
   const admin = tkIsAdmin_(member);
   switch (parts[0]) {
     case 'rb': // кнопки под сообщениями о бронях
-      if (!admin) return answer('Только для администраторов');
+      if (!rbIsBooker_(member)) return answer('Брони ведут Константин и Настя');
       return rbStaffCallback_(q, member, parts, answer);
     case 'n': // показ выбран → тип
     case 'p': {

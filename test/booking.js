@@ -62,12 +62,15 @@ let tgTpl;
 ok('настройка: tkSetup + rbSetup — лист «Брони», колонки в «Показах», таймер раз в 10 минут', () => {
   const admLink = tkSetup();
   botMsg(KOSTYA, '/start inv_' + admLink.split('inv_')[1]);
-  const l2 = tkSetup();
-  botMsg(NASTYA, '/start inv_' + l2.split('inv_')[1]);
-  botMsg(KOSTYA, '/invite');
-  botBtn(KOSTYA, 'inv|staff');
-  const t = tg(TK_TOKEN, 'editMessageText').pop().payload.text.match(/inv_([A-Z2-9]+)/)[1];
-  botMsg(KSENIA, '/start inv_' + t);
+  const staffInvite = () => {
+    botMsg(KOSTYA, '/invite');
+    botBtn(KOSTYA, 'inv|staff');
+    return tg(TK_TOKEN, 'editMessageText').pop().payload.text.match(/inv_([A-Z2-9]+)/)[1];
+  };
+  botMsg(NASTYA, '/start inv_' + staffInvite()); // Настя — сотрудник, но брони ведёт: её контакт дают зрителям
+  const kbN = lastTo(TK_TOKEN, 'sendMessage', 112).payload.reply_markup.keyboard.flat().map((b) => b.text);
+  assert.deepStrictEqual(kbN, ['📷 Сканер', '📋 Показы', '🎫 Брони', '❓ Помощь']);
+  botMsg(KSENIA, '/start inv_' + staffInvite());
   const url = rbSetup();
   assert(S.sheets['Брони']);
   assert.deepStrictEqual(S.sheets['Брони'].rows[0].slice(0, 3), ['ID', 'Создана', 'Показ']);
@@ -134,7 +137,7 @@ ok('бронь: зрителю подтверждение от напомина�
   assert.deepStrictEqual(kb.slice(0, 2).map((x) => x[0].url), ['https://t.me/hd_bonik', 'https://t.me/mukhanova_illustrator']);
   assert(kb[2][0].web_app.url.endsWith('&view=my'));
   const team = since(n, TK_TOKEN, 'sendMessage');
-  assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'только администраторы');
+  assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'Константин и Настя, без Ксении');
   assert(team[0].payload.text.includes('Анна @anna_p') && team[0].payload.text.includes('Свободно ещё: 22 из 26'));
   assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['rb|ok|' + annaId, 'rb|x|' + annaId]);
   assert.strictEqual(team[0].payload.reply_markup.inline_keyboard[1][0].url, 'https://t.me/anna_p');
@@ -189,9 +192,9 @@ ok('частые попытки с одного аккаунта огранич�
   assert.strictEqual(last.error, 'rate');
 });
 
-ok('сотрудник не может выкупать, администратор — да: билеты «продан» в «Билетах», зрителю — картинки', () => {
+ok('Ксения не может выкупать, Настя — да: билеты «продан» в «Билетах», зрителю — картинки', () => {
   botBtn(KSENIA, 'rb|ok|' + annaId);
-  assert.strictEqual(answerText(), 'Только для администраторов');
+  assert.strictEqual(answerText(), 'Брони ведут Константин и Настя');
   const n = mark();
   botBtn(NASTYA, 'rb|ok|' + annaId);
   assert.strictEqual(answerText(), 'Выкуплено, отправляю билеты');
@@ -330,7 +333,7 @@ ok('/bron — сводка по показам студии', () => {
   assert(/Продано мест: 7 · ждут оплаты: 1 · свободно: 18 из 26 · бронь закрыта/.test(t), t);
   assert(t.includes('• Ольга @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));
   botMsg(KSENIA, '/bron');
-  assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('администраторы'));
+  assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('Константин и Настя'));
 });
 
 ok('напоминание накануне в 18:00: «завтра», адрес, опоздания; один раз', () => {

@@ -464,8 +464,16 @@ function rbLog_(mode, b, result, details) {
 
 /* ===================== Команда (служебный бот) ===================== */
 
+/** Кто ведёт брони: администраторы и те, чьи контакты даются зрителям (Константин и Настя), даже если они «сотрудники». */
+function rbIsBooker_(m) {
+  if (!m || !m.active) return false;
+  if (tkIsAdmin_(m)) return true;
+  const nick = String(m.nick || '').replace(/^@/, '').toLowerCase();
+  return !!nick && RB.CONTACTS.some(function (c) { return c[1].toLowerCase() === nick; });
+}
+
 function rbAdmins_() {
-  return tkTeam_().filter(function (m) { return m.active && tkIsAdmin_(m); });
+  return tkTeam_().filter(rbIsBooker_);
 }
 
 function rbLabel_(show, start) {
