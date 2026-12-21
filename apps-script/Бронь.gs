@@ -829,19 +829,42 @@ function rbTicketImages_(show, start, items) {
     const pageIds = slides.map(function (s) { return s.getObjectId(); });
     base.remove();
     pres.saveAndClose();
-    const token = ScriptApp.getOAuthToken();
     return pageIds.map(function (pid, i) {
-      const meta = UrlFetchApp.fetch('https://slides.googleapis.com/v1/presentations/' + copy.getId() + '/pages/' + pid +
-        '/thumbnail?thumbnailProperties.mimeType=PNG&thumbnailProperties.thumbnailSize=LARGE', {
-        headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true,
-      });
-      if (meta.getResponseCode() !== 200) throw new Error('Slides не отдал картинку (' + meta.getResponseCode() + ')');
-      const url = JSON.parse(meta.getContentText()).contentUrl;
-      return UrlFetchApp.fetch(url).getBlob().setName(items[i].code + '.png');
+      return rbSlideImage_(copy.getId(), pid).setName(items[i].code + '.png');
     });
   } finally {
     copy.setTrashed(true);
   }
+}
+
+/**
+ * Картинка одного слайда. Три способа по очереди:
+ * 1) сервис «Google Slides API» в редакторе (если добавлен) — 1600 px;
+ * 2) тот же API напрямую (нужно, чтобы он был включён в проекте Google Cloud);
+ * 3) экспорт презентации в PNG через Диск — работает без включения API.
+ */
+function rbSlideImage_(presId, pageId) {
+  const errors = [];
+  if (typeof Slides !== 'undefined' && Slides.Presentations && Slides.Presentations.Pages) {
+    try {
+      const t = Slides.Presentations.Pages.getThumbnail(presId, pageId, {
+        'thumbnailProperties.mimeType': 'PNG', 'thumbnailProperties.thumbnailSize': 'LARGE',
+      });
+      return UrlFetchApp.fetch(t.contentUrl).getBlob();
+    } catch (err) {
+      errors.push('сервис Slides: ' + String(err && err.message ? err.message : err).slice(0, 120));
+    }
+  }
+  const auth = { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
+  const api = UrlFetchApp.fetch('https://slides.googleapis.com/v1/presentations/' + presId + '/pages/' + pageId +
+    '/thumbnail?thumbnailProperties.mimeType=PNG&thumbnailProperties.thumbnailSize=LARGE', auth);
+  if (api.getResponseCode() === 200) return UrlFetchApp.fetch(JSON.parse(api.getContentText()).contentUrl).getBlob();
+  errors.push('Slides API ' + api.getResponseCode());
+  const exp = UrlFetchApp.fetch('https://docs.google.com/presentation/d/' + presId + '/export/png?id=' + presId + '&pageid=' + pageId, auth);
+  const type = String((exp.getHeaders && (exp.getHeaders()['Content-Type'] || exp.getHeaders()['content-type'])) || '');
+  if (exp.getResponseCode() === 200 && /^image\//.test(type)) return exp.getBlob();
+  errors.push('экспорт ' + exp.getResponseCode());
+  throw new Error('Google не отдал картинку слайда (' + errors.join('; ') + ')');
 }
 
 /* ===================== Телеграм: бот-напоминалка ===================== */

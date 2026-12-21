@@ -102,9 +102,15 @@ function install() {
   g.UrlFetchApp = {
     fetch: (url, opts) => {
       opts = opts || {};
+      if (url.startsWith('https://docs.google.com/presentation/d/') && url.includes('/export/png')) {
+        state.exports = (state.exports || 0) + 1;
+        if (state.failExport) return { getResponseCode: () => 403, getHeaders: () => ({ 'Content-Type': 'text/html' }), getBlob: () => null };
+        const page = url.match(/pageid=([^&]+)/)[1];
+        return { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'image/png' }), getBlob: () => ({ kind: 'png-export', page, setName(n) { this.name = n; return this; } }) };
+      }
       if (url.startsWith('https://slides.googleapis.com/')) {
         state.thumbs = (state.thumbs || 0) + 1;
-        if (state.failThumbs) return { getResponseCode: () => 500, getContentText: () => '{}' };
+        if (state.failThumbs) return { getResponseCode: () => 403, getContentText: () => '{}' };
         const page = url.match(/pages\/([^/]+)\/thumbnail/)[1];
         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ contentUrl: 'https://lh.test/' + page }) };
       }

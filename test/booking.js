@@ -250,13 +250,29 @@ ok('мои брони: выкупленная и ждущая видны, вык
   assert.strictEqual(rb(OLGA, { action: 'cancel', id: r.mine[1].id }).error, 'not_found', 'чужую бронь отменить нельзя');
 });
 
-ok('если картинка не собралась — простой QR и предупреждение команде', () => {
-  const gid = rows('Брони').find((x) => x[3] === 'Гость 0')[0];
+ok('Slides API закрыт (403) — картинка берётся экспортом презентации', () => {
+  const gid = rows('Брони').find((x) => x[3] === 'Гость 3')[0];
   S.failThumbs = true;
   botBtn(KOSTYA, 'rb|ok|' + gid);
   const n = mark();
   tkRunJobs();
   S.failThumbs = false;
+  const photo = since(n, RB_TOKEN, 'sendPhoto');
+  assert.strictEqual(photo.length, 1);
+  assert.strictEqual(photo[0].payload.photo.kind, 'png-export');
+  assert(lastTo(TK_TOKEN, 'sendMessage', 111).payload.text.startsWith('🎟 Билеты отправлены'));
+  assert(!lastTo(TK_TOKEN, 'sendMessage', 111).payload.text.includes('не собралась'));
+});
+
+ok('если картинка не собралась никак — простой QR и предупреждение команде', () => {
+  const gid = rows('Брони').find((x) => x[3] === 'Гость 0')[0];
+  S.failThumbs = true;
+  S.failExport = true;
+  botBtn(KOSTYA, 'rb|ok|' + gid);
+  const n = mark();
+  tkRunJobs();
+  S.failThumbs = false;
+  S.failExport = false;
   const photo = since(n, RB_TOKEN, 'sendPhoto');
   assert.strictEqual(photo.length, 1);
   assert.strictEqual(photo[0].payload.photo.kind, 'png');
@@ -330,7 +346,7 @@ ok('/bron — сводка по показам студии', () => {
   const t = lastTo(TK_TOKEN, 'sendMessage', 111).payload.text;
   assert(t.startsWith('<b>Брони на показы в студии</b>'));
   assert(t.includes('Финдус и Рождество, пн, 28 декабря в 16:00'));
-  assert(/Продано мест: 7 · ждут оплаты: 1 · свободно: 18 из 26 · бронь закрыта/.test(t), t);
+  assert(/Продано мест: 10 · ждут оплаты: 1 · свободно: 15 из 26 · бронь закрыта/.test(t), t);
   assert(t.includes('• Ольга @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));
   botMsg(KSENIA, '/bron');
   assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('Константин и Настя'));
@@ -344,7 +360,7 @@ ok('напоминание накануне в 18:00: «завтра», адре
   at('27.12.2026 18:00');
   rbTick();
   const day = since(n, RB_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('Напоминаем'));
-  assert.deepStrictEqual(day.map((c) => String(c.payload.chat_id)).sort(), ['901', '950']);
+  assert.deepStrictEqual(day.map((c) => String(c.payload.chat_id)).sort(), ['901', '950', '953']);
   const t = day.find((c) => String(c.payload.chat_id) === '901').payload;
   assert(t.text.startsWith('Здравствуйте, Анна! Напоминаем, что завтра, пн, 28 декабря, в 16:00 ждём вас на спектакль «Финдус и Рождество» в студии МУХА.'));
   assert(t.text.includes('ВНИМАНИЕ: не опаздывайте!') && t.text.includes('не сможем вас впустить'));
