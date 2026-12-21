@@ -403,6 +403,16 @@ ok('прошедшие показы пропадают из афиши; биле
   assert(r.sub.endsWith('семейный, 2 чел.'));
 });
 
+ok('rbCheckTicketImage: пробный билет администратору от напоминалки', () => {
+  at('28.12.2026 10:00');
+  const n = mark();
+  rbCheckTicketImage();
+  const p = since(n, RB_TOKEN, 'sendPhoto');
+  assert.deepStrictEqual(p.map((c) => String(c.payload.chat_id)), ['111']);
+  assert(p[0].payload.caption.startsWith('Пробный билет (не настоящий) · Финдус и Рождество'));
+  assert.strictEqual(p[0].payload.photo.kind, 'png-ticket');
+});
+
 console.info('\nБронь: все проверки пройдены: ' + passed);
 const errs = S.logs.filter((l) => l.startsWith('ERR'));
 console.info('Ошибок в журнале скрипта: ' + errs.length + (errs.length ? '\n' + errs.join('\n') : ''));

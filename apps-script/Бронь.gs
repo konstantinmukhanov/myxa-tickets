@@ -789,7 +789,7 @@ function rbSendTickets_(job) {
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
   } else {
     tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
-      (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) : ''));
+      (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
   }
   rbUpdateTeam_(b, show, start, '✅ Выкуплено — ' + b.closedBy + ' · билеты отправлены');
 }
@@ -865,6 +865,29 @@ function rbSlideImage_(presId, pageId) {
   if (exp.getResponseCode() === 200 && /^image\//.test(type)) return exp.getBlob();
   errors.push('экспорт ' + exp.getResponseCode());
   throw new Error('Google не отдал картинку слайда (' + errors.join('; ') + ')');
+}
+
+/** Под каким аккаунтом Google идёт запуск (для разбора ошибок доступа). */
+function rbWho_() {
+  try { return Session.getEffectiveUser().getEmail() || 'не определён'; } catch (err) { return 'не определён'; }
+}
+
+/**
+ * Проверка картинки билета из редактора: собирает пробный билет на ближайший показ с бронью
+ * и присылает его администраторам от бота-напоминалки. Если Google попросит разрешения — разрешить.
+ * Билет пробный: кода нет в таблице, на входе он не пройдёт.
+ */
+function rbCheckTicketImage() {
+  console.log('Аккаунт: ' + rbWho_());
+  const x = rbShows_()[0];
+  if (!x) throw new Error('Нет будущих показов с «да» в колонке «Бронь».');
+  SlidesApp.openById(tkTemplateId_(x.show.tgTpl)); // здесь Google запросит доступ к Презентациям, если его нет
+  const imgs = rbTicketImages_(x.show, x.start, [{ code: 'TEST' + tkRandomCode_().slice(0, 4), persons: 3 }]);
+  const admins = tkTeam_().filter(function (m) { return m.active && tkIsAdmin_(m); });
+  admins.forEach(function (m) {
+    const r = rbSendPhoto_(m.id, imgs[0], 'Пробный билет (не настоящий) · ' + x.show.title + ' · ' + tkShortDate_(x.show.date) + ', ' + x.show.time);
+    console.log(m.name + ': ' + (r.ok ? 'картинка отправлена' : 'не отправлено — ' + (r.description || '')));
+  });
 }
 
 /* ===================== Телеграм: бот-напоминалка ===================== */
