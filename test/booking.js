@@ -135,7 +135,7 @@ ok('бронь: зрителю подтверждение от напомина�
   assert(msg.text.includes('4 места, <b>7 100 дин.</b>') && msg.text.includes('до <b>ср, 23 декабря в 12:00</b>'));
   const kb = msg.reply_markup.inline_keyboard;
   assert.deepStrictEqual(kb.slice(0, 1).map((x) => x[0].url), ['https://t.me/mukhanova_illustrator'], 'зрителю — только контакт Насти');
-  assert(msg.text.includes('напишите Насте') && !msg.text.includes('Константин'));
+  assert(msg.text.includes('напишите Анастасии') && kb[0][0].text === 'Написать Анастасии' && !msg.text.includes('Константин'));
   assert(kb[1][0].web_app.url.endsWith('&view=my'));
   const team = since(n, TK_TOKEN, 'sendMessage');
   assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'Константин и Настя, без Ксении');
