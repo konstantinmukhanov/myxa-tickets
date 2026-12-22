@@ -111,7 +111,7 @@ ok('без подписи или с подписью чужого бота — �
   assert(r.ok);
   assert.deepStrictEqual(r.me, { name: 'Анна Петрова', nick: '@anna_p' });
   assert.deepStrictEqual(r.mine, []);
-  assert.strictEqual(r.contacts[0].url, 'https://t.me/hd_bonik');
+  assert.deepStrictEqual(r.contacts.map((c) => c.url), ['https://t.me/mukhanova_illustrator']);
 });
 
 let annaId;
@@ -134,8 +134,9 @@ ok('бронь: зрителю подтверждение от напомина�
   assert(msg.text.startsWith('Здравствуйте, Анна! Вы забронировали билеты на «Финдус и Рождество», понедельник, 28 декабря, в 16:00.'), msg.text);
   assert(msg.text.includes('4 места, <b>7 100 дин.</b>') && msg.text.includes('до <b>ср, 23 декабря в 12:00</b>'));
   const kb = msg.reply_markup.inline_keyboard;
-  assert.deepStrictEqual(kb.slice(0, 2).map((x) => x[0].url), ['https://t.me/hd_bonik', 'https://t.me/mukhanova_illustrator']);
-  assert(kb[2][0].web_app.url.endsWith('&view=my'));
+  assert.deepStrictEqual(kb.slice(0, 1).map((x) => x[0].url), ['https://t.me/mukhanova_illustrator'], 'зрителю — только контакт Насти');
+  assert(msg.text.includes('напишите Насте') && !msg.text.includes('Константин'));
+  assert(kb[1][0].web_app.url.endsWith('&view=my'));
   const team = since(n, TK_TOKEN, 'sendMessage');
   assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'Константин и Настя, без Ксении');
   assert(team[0].payload.text.includes('Анна @anna_p') && team[0].payload.text.includes('Свободно ещё: 22 из 26'));

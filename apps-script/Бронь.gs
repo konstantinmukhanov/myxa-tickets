@@ -2,7 +2,7 @@
  * Бронь.gs — бронь билетов на показы в студии MYXA (Нови-Сад) через мини-приложение «afisha» бота-напоминалки.
  *
  * Живёт в том же проекте Apps Script, что «Бот.gs» и «Билеты.gs». Все имена начинаются с rb / RB_.
- * Зритель бронирует в мини-приложении, платит наличными при встрече с Константином или Настей;
+ * Зритель бронирует в мини-приложении, платит наличными при встрече с Настей (её контакт — в RB.CONTACTS);
  * выкуп отмечают администраторы в служебном боте билетов, и бот-напоминалка присылает зрителю билеты с QR.
  *
  * Запросы мини-приложения и страницы студии приходят на WEBAPP_URL?tk=rb → tkDoPost → rbApi_.
@@ -26,7 +26,7 @@ const RB = {
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
   APP_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/book/',
   APP_SHORT_NAME: 'afisha',
-  CONTACTS: [['Написать Константину', 'hd_bonik'], ['Написать Насте', 'mukhanova_illustrator']],
+  CONTACTS: [['Написать Насте', 'mukhanova_illustrator']], // кому зритель пишет о выкупе
   HOWTO: 'на домофоне MUKHANOV, поднимайтесь на последний этаж',
   MAP_QUERY: 'Maksima Gorkog 53, Novi Sad',
   ID_LEN: 6,
@@ -464,7 +464,7 @@ function rbLog_(mode, b, result, details) {
 
 /* ===================== Команда (служебный бот) ===================== */
 
-/** Кто ведёт брони: администраторы и те, чьи контакты даются зрителям (Константин и Настя), даже если они «сотрудники». */
+/** Кто ведёт брони: администраторы и те, чьи контакты даются зрителям (Настя), даже если они «сотрудники». */
 function rbIsBooker_(m) {
   if (!m || !m.active) return false;
   if (tkIsAdmin_(m)) return true;
@@ -706,13 +706,13 @@ function rbTextBooked_(b, show, start) {
     rbWeekdayFull_(start) + ', ' + rbDay_(start).replace(/^[^,]+, /, '') + ', в ' + show.time + '.\n\n' +
     'Билеты: ' + rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + tkMoney_(b.sum) + ' дин.</b>\n' +
     'Бронь действует до <b>' + rbWhen_(b.deadline) + '</b>.\n\n' +
-    'Чтобы выкупить билеты наличными, напишите Константину или Насте — договоримся о встрече. ' +
+    'Чтобы выкупить билеты наличными, напишите Насте — договоримся о встрече. ' +
     'Если не выкупить до этого времени, бронь снимется сама.';
 }
 
 function rbTextDeadline_(b, show, start) {
   return 'Ваша бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' действует до <b>' + rbWhen_(b.deadline) + '</b>. ' +
-    'Чтобы не потерять места, напишите Константину или Насте и договоритесь о выкупе.';
+    'Чтобы не потерять места, напишите Насте и договоритесь о выкупе.';
 }
 
 function rbTextPaid_(b, show, start, late) {
@@ -732,7 +732,7 @@ function rbTextExpired_(b, show, start) {
 
 function rbTextCancelled_(b, show, start) {
   return 'Бронь на «' + tkEsc_(show ? show.title : b.show) + '»' + (start ? ' ' + rbWhen_(start) : '') + ' отменена. ' +
-    'Если это ошибка, напишите Константину или Насте.';
+    'Если это ошибка, напишите Насте.';
 }
 
 function rbTextDayBefore_(b, show, start) {
