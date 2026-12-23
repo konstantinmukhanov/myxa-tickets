@@ -81,6 +81,14 @@ ok('афиша: три типа показов, ссылка на онлайн-�
   assert.deepStrictEqual(rb(ANNA, { action: 'init', v: undefined }).shows.map((s) => s.code), ['B-2101-16']);
 });
 
+ok('показ на чужой площадке: её адрес и карта, без домофона студии', () => {
+  const kc = { addr: 'Braće Krsmanović 4, Beograd', venue: 'KC Grad' };
+  assert.strictEqual(rbAddress_(kc), 'KC Grad, Braće Krsmanović 4, Beograd');
+  assert(decodeURIComponent(rbMapUrl_(kc)).includes('KC Grad, Braće'));
+  assert(rbAddress_({ addr: '' }).includes('домофон') && rbMapUrl_({ addr: '' }).includes('Gorkog'));
+  assert.strictEqual(rbMapKeyboard_([kc, { addr: '' }, { addr: '' }]).inline_keyboard.length, 2);
+});
+
 ok('картинка спектакля: файл сайта, https, ссылка Диска; остальное отбрасываем', () => {
   assert(rbImageUrl_('studio/findus.jpg').startsWith('https://konstantinmukhanov.github.io/myxa-tickets/studio/'));
   assert.strictEqual(rbImageUrl_('https://a.example/x.jpg'), 'https://a.example/x.jpg');

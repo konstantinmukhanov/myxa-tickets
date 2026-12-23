@@ -2,160 +2,23 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Финдус и Рождество · Studio MYXA, Нови-Сад</title>
-<meta name="description" content="Спектакль «Финдус и Рождество» (4–8 лет) в студии MYXA, Нови-Сад: 28 и 30 декабря в 16:00 и 18:00. Бронь в Telegram, оплата наличными.">
-<meta property="og:title" content="«Финдус и Рождество» в студии MYXA, Нови-Сад">
-<meta property="og:description" content="28 и 30 декабря, 16:00 и 18:00 · 26 мест · бронь в Telegram">
-<meta property="og:image" content="https://konstantinmukhanov.github.io/myxa-tickets/studio/findus.jpg">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin">
+<title>Афиша Studio MYXA</title>
+<meta name="description" content="Ближайшие спектакли Studio MYXA для детей и взрослых: даты, свободные места, запись и билеты.">
+<meta property="og:title" content="Афиша Studio MYXA">
+<meta property="og:description" content="Ближайшие спектакли Studio MYXA для детей и взрослых: даты, свободные места, запись и билеты.">
+<meta property="og:image" content="https://konstantinmukhanov.github.io/myxa-tickets/logo/avatar.png">
 <meta property="og:url" content="https://konstantinmukhanov.github.io/myxa-tickets/studio/">
 <meta property="og:type" content="website">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Neucha&family=PT+Sans:wght@400;700&display=swap" rel="stylesheet">
-<style>
-:root {
-  /* Тёплая бумага и дерево, как картинка спектакля; одна колонка под телефон */
-  --paper: #fbf3e8;
-  --card: #fffaf3;
-  --line: #eadccb;
-  --ink: #3b2a1e;
-  --muted: #7a6a5c;
-  --accent: #9c6b30;
-  --tg: #2a9fd8;
-  --font-display: "Neucha", "Comic Sans MS", cursive;
-  --font-body: "PT Sans", "Helvetica Neue", Arial, sans-serif;
-  color-scheme: light;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--paper); color: var(--ink); }
-body { font: 17px/1.5 var(--font-body); }
-.wrap { max-width: 540px; margin: 0 auto; padding: 24px 16px 40px; display: grid; gap: 20px; }
-header { display: grid; gap: 6px; }
-.studio { font: 700 13px/1 var(--font-body); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-h1 { margin: 0; font: 400 42px/1.05 var(--font-display); text-wrap: balance; }
-.venue { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
-.venue a { color: var(--ink); text-decoration-color: var(--line); text-underline-offset: 3px; }
-.show { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: grid; }
-.show img { display: block; width: 100%; height: auto; }
-.body { padding: 16px 16px 18px; display: grid; gap: 14px; }
-.title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-h2 { margin: 0; font: 400 32px/1.05 var(--font-display); }
-.age { font-size: 14px; font-weight: 700; color: #fff; background: var(--accent); padding: 2px 9px; border-radius: 99px; }
-.about { margin: 0; color: var(--muted); font-size: 15px; }
-.prices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
-.prices div { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 4px; font-size: 13px; color: var(--muted); }
-.prices b { display: block; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
-.day { display: grid; gap: 8px; }
-.day-name { font-size: 14px; color: var(--muted); }
-.day-name b { color: var(--ink); }
-.times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.btn { display: grid; gap: 2px; padding: 11px 14px; border-radius: 10px; background: var(--accent); color: #fff; text-decoration: none; min-height: 58px; align-content: center; }
-.btn .t { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.btn .go { font-size: 13px; opacity: .9; }
-.btn:hover, .btn:focus-visible { background: #7f5524; }
-.btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.btn.off { background: #fff; color: var(--muted); border: 1px solid var(--line); }
-.btn.off .t { color: var(--ink); }
-.how { margin: 0; padding-left: 20px; color: var(--muted); font-size: 15px; display: grid; gap: 4px; }
-.how b { color: var(--ink); }
-.status { color: var(--muted); font-size: 14px; }
-footer { color: var(--muted); font-size: 13px; text-align: center; }
-@media (max-width: 360px) { h1 { font-size: 36px; } .prices { grid-template-columns: repeat(2, 1fr); } }
-</style>
+<link rel="stylesheet" href="../app/app.css?v=2">
 </head>
 <body>
-<main class="wrap">
-  <header>
-    <div class="studio">Studio MYXA</div>
-    <h1>Рождество с Финдусом — у нас в студии</h1>
-    <p class="venue">Нови-Сад · <a href="https://www.google.com/maps/search/?api=1&query=Maksima%20Gorkog%2053%2C%20Novi%20Sad">Максима Горког 53</a> · 26 мест</p>
-  </header>
-
-  <section class="show" id="findus-studio" aria-labelledby="findus-h">
-    <img src="findus.jpg" width="982" height="451" alt="Финдус сидит на сундуке у окна, над ним рождественская гирлянда с морковкой и ключом">
-    <div class="body">
-      <div class="title-row"><h2 id="findus-h">Финдус и Рождество</h2><span class="age">4–8 лет</span></div>
-      <p class="about">Спектакль на русском языке по книгам Свена Нурдквиста: как Петсон и Финдус готовились к Рождеству.</p>
-      <div class="prices" aria-label="Цены">
-        <div><b>2 000</b>на 1</div><div><b>3 600</b>на 2</div><div><b>5 100</b>на 3</div><div><b>6 400</b>на 4</div>
-      </div>
-      <div id="days" class="day">
-        <div class="day-name"><b>28 и 30 декабря</b>, 16:00 и 18:00</div>
-        <div class="status" id="status">Загружаю свободные места…</div>
-      </div>
-    </div>
-  </section>
-
-  <ol class="how">
-    <li>Выберите время и нажмите <b>«Забронировать»</b> — откроется Telegram.</li>
-    <li>Бронь держится сутки: напишите Анастасии, чтобы выкупить билеты <b>наличными</b>.</li>
-    <li>Билеты с QR придут в Telegram — покажите их на входе.</li>
-  </ol>
-
-  <footer>Цены в динарах, билет на семью из 2–4 человек дешевле. Бронь закрывается за сутки до спектакля, дальше — билеты на входе, если останутся места.</footer>
-</main>
-<script>
-(function () {
-  var BASE = 'https://script.google.com/macros/s/AKfycbxsSUvgjH8zsUwrFAwN3q1uY-R_FeZPDn1v2sjWb8JHcCh8BfxuBrh6zXRiGmVv4wL8XA/exec';
-  var store = null;
-  try { store = window.sessionStorage; } catch (e) {}
-  function get(k) { try { return store && store.getItem(k); } catch (e) { return null; } }
-  function put(k, v) { try { if (store) store.setItem(k, v); } catch (e) {} }
-  var q = new URLSearchParams(location.search);
-  var src = q.get('src') || q.get('utm_source') || get('myxa_src') || '';
-  if (src) put('myxa_src', src);
-  var fb = q.has('fbclid') || get('myxa_fb') === '1';
-  if (fb) put('myxa_fb', '1');
-  var sid = get('myxa_sid');
-  if (!sid) { sid = Math.random().toString(36).slice(2, 10); put('myxa_sid', sid); }
-  var ref = '';
-  try { ref = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
-  if (ref === location.hostname) ref = '';
-  var dev = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'телефон' : 'компьютер';
-
-  // счётчик переходов — тот же лист «Переходы», что у страницы билетов
-  function hit(ev, slot) {
-    var body = JSON.stringify({ ev: ev, src: src, show: 'findus-studio', slot: slot || '', sid: sid, ref: ref, fb: fb ? '1' : '0', dev: dev });
-    try { fetch(BASE + '?tk=hit', { method: 'POST', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).catch(function () {}); } catch (e) {}
-  }
-  hit('view');
-
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  function plural(n, a, b, c) { var x = n % 100, y = x % 10; if (x > 10 && x < 20) return c; if (y === 1) return a; if (y >= 2 && y <= 4) return b; return c; }
-
-  fetch(BASE + '?tk=rb', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'public' }) })
-    .then(function (r) { return r.json(); })
-    .then(function (r) {
-      if (!r.ok) throw new Error();
-      var shows = r.shows.filter(function (s) { return s.title === 'Финдус и Рождество'; });
-      if (!shows.length) { document.getElementById('status').textContent = 'Ближайших показов нет.'; return; }
-      var days = [];
-      var byDay = {};
-      shows.forEach(function (s) { if (!byDay[s.day]) { byDay[s.day] = []; days.push(s.day); } byDay[s.day].push(s); });
-      document.getElementById('days').innerHTML = days.map(function (d) {
-        var list = byDay[d];
-        var name = d.split(', ');
-        return '<div class="day"><div class="day-name"><b>' + esc(name[1]) + '</b>, ' + esc(list[0].weekday) + '</div><div class="times">' +
-          list.map(function (s) {
-            var slot = s.date + ' ' + s.time;
-            if (!s.free) return '<span class="btn off"><span class="t">' + esc(s.time) + '</span><span class="go">Мест нет</span></span>';
-            var left = 'свободно ' + s.free + ' ' + plural(s.free, 'место', 'места', 'мест');
-            if (!s.open) return '<span class="btn off"><span class="t">' + esc(s.time) + '</span><span class="go">' + left + ' · на входе</span></span>';
-            return '<a class="btn" data-slot="' + esc(slot) + '" href="https://t.me/' + esc(r.bot) + '/' + esc(r.app) + '?startapp=' + encodeURIComponent(s.code) + '">' +
-              '<span class="t">' + esc(s.time) + '</span><span class="go">Забронировать · ' + left + '</span></a>';
-          }).join('') + '</div></div>';
-      }).join('');
-    })
-    .catch(function () {
-      document.getElementById('status').textContent = 'Не получилось загрузить свободные места — обновите страницу.';
-    });
-
-  document.addEventListener('click', function (e) {
-    var a = e.target.closest ? e.target.closest('a.btn[data-slot]') : null;
-    if (a) hit('click', a.getAttribute('data-slot'));
-  });
-})();
-</script>
+<div id="app"></div>
+<noscript>Чтобы увидеть афишу, включите JavaScript в браузере.</noscript>
+<script src="../app/app.js?v=2"></script>
 </body>
 </html>

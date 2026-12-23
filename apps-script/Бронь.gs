@@ -704,7 +704,7 @@ function rbViewerCallback_(q) {
     return rbTg_('sendMessage', { chat_id: chat, text: 'Эта запись уже не действует.' });
   }
   if (parts[1] === 'no') return mark([[{ text: 'Да, не приду', callback_data: 'rb|noo|' + b.id }], [{ text: 'Нет, приду', callback_data: 'rb|stay|' + b.id }]]);
-  if (parts[1] === 'stay') return mark(rbGoingRows_(b));
+  if (parts[1] === 'stay') return mark(rbGoingRows_(b, tkShow_(b.show)));
   if (parts[1] !== 'noo') return;
   const r = rbCancelByViewer_(chat, b.id);
   mark([]);
@@ -712,8 +712,8 @@ function rbViewerCallback_(q) {
 }
 
 /** Ряды кнопок под билетом за донат. */
-function rbGoingRows_(b) {
-  return [[{ text: 'Не приду', callback_data: 'rb|no|' + b.id }]].concat(rbMapKeyboard_().inline_keyboard);
+function rbGoingRows_(b, show) {
+  return [[{ text: 'Не приду', callback_data: 'rb|no|' + b.id }]].concat(rbMapKeyboard_([show]).inline_keyboard);
 }
 
 /** Закрыть бронь (под блокировкой у вызывающего). */
@@ -1085,7 +1085,7 @@ function rbSendMine_(chatId) {
   const ready = list.some(function (x) { return x.b.status !== RB.STATUS.WAIT; });
   const kb = (waiting ? rbContactKeyboard_() : [])
     .concat(waiting || going ? [[{ text: 'Мои брони · отменить', web_app: { url: rbAppUrl_('my') } }]] : [])
-    .concat(ready ? rbMapKeyboard_().inline_keyboard : []);
+    .concat(ready ? rbMapKeyboard_(list.filter(function (x) { return x.b.status !== RB.STATUS.WAIT; }).map(function (x) { return x.show; })).inline_keyboard : []);
   const r = rbTg_('sendMessage', {
     chat_id: String(chatId), text: rbTextMine_(list), parse_mode: 'HTML', disable_web_page_preview: true,
     reply_markup: { inline_keyboard: kb },
@@ -1110,19 +1110,19 @@ function rbSendAfisha_(chatId) {
  * Возвращает { ok, description }.
  */
 function rbTell_(b, kind, html, show, start, images) {
-  if (b.channel === 'email') return rbMail_(b.email, rbSubject_(b, kind, show, start), rbLetter_(b, kind, html), images);
+  if (b.channel === 'email') return rbMail_(b.email, rbSubject_(b, kind, show, start), rbLetter_(b, kind, html, show), images);
   return rbTg_('sendMessage', {
     chat_id: b.chat, text: html, parse_mode: 'HTML', disable_web_page_preview: true,
-    reply_markup: { inline_keyboard: rbTellKeyboard_(b, kind) },
+    reply_markup: { inline_keyboard: rbTellKeyboard_(b, kind, show) },
   });
 }
 
-function rbTellKeyboard_(b, kind) {
+function rbTellKeyboard_(b, kind, show) {
   if (kind === 'expired') return [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]];
-  if (b.kind === 'donate') return kind === 'cancelled' ? [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]] : rbGoingRows_(b);
+  if (b.kind === 'donate') return kind === 'cancelled' ? [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]] : rbGoingRows_(b, show);
   if (kind === 'booked' || kind === 'deadline') return rbViewerKeyboard_(true).inline_keyboard;
   if (kind === 'cancelled') return rbViewerKeyboard_(false).inline_keyboard;
-  return rbMapKeyboard_().inline_keyboard;
+  return rbMapKeyboard_([show]).inline_keyboard;
 }
 
 function rbSubject_(b, kind, show, start) {
@@ -1197,14 +1197,14 @@ function rbMyUrl_(b) {
 }
 
 /** Письмо целиком. Стили — прямо в тегах: почтовые программы не читают таблицы стилей. */
-function rbLetter_(b, kind, html) {
+function rbLetter_(b, kind, html, show) {
   const btn = function (text, url, solid) {
     return '<a href="' + url + '" style="display:inline-block;margin:0 8px 8px 0;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;' +
       (solid ? 'background:#9c6b30;color:#ffffff;border:1px solid #9c6b30' : 'background:#ffffff;color:#9c6b30;border:1px solid #9c6b30') + '">' + text + '</a>';
   };
   let buttons = '';
   if (b && b.key && kind !== 'cancelled' && kind !== 'expired') buttons += btn(b.kind === 'donate' ? 'Мой билет · отменить' : 'Моя бронь', rbMyUrl_(b), true);
-  if (kind === 'tickets' || kind === 'day') buttons += btn('Открыть на карте', rbMapUrl_(), false);
+  if (kind === 'tickets' || kind === 'day') buttons += btn('Открыть на карте', rbMapUrl_(show), false);
   if (kind === 'expired' || kind === 'cancelled') buttons += btn('Открыть афишу', rbSiteUrl_(''), true);
   return '<div style="background:#fbf3e8;padding:20px 12px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#3b2a1e">' +
     '<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #eadccb;border-radius:14px;padding:22px 20px">' +
@@ -1265,11 +1265,11 @@ function rbMailCode_(req) {
   }
   const code = ('00000' + (parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16) % 1000000)).slice(-6);
   cache.put(rbCodeKey_(email), JSON.stringify({ code: code, tries: 0, till: rbNowMs_() + RB.CODE_MINUTES * 60e3 }), RB.CODE_MINUTES * 60);
-  const sent = rbMail_(email, code + ' — код для брони, Studio MYXA', rbLetter_(null, 'code',
+  const sent = rbMail_(email, code + ' — код для ' + (open.show.kind === 'donate' ? 'записи' : 'брони') + ', Studio MYXA', rbLetter_(null, 'code',
     'Здравствуйте, ' + tkEsc_(rbClean_(req.name, 60)) + '!\n\nВаш код: <b style="font-size:26px;letter-spacing:4px">' + code + '</b>\n\n' +
-    'Введите его на странице афиши, чтобы завершить бронь на «' + tkEsc_(open.show.title) + '» ' + rbWhen_(open.start) + '. ' +
+    'Введите его на странице афиши, чтобы завершить ' + (open.show.kind === 'donate' ? 'запись' : 'бронь') + ' на «' + tkEsc_(open.show.title) + '» ' + rbWhen_(open.start) + '. ' +
     'Код действует ' + RB.CODE_MINUTES + ' минут, места пока не заняты.\n\n' +
-    '<span style="color:#7a6a5c;font-size:14px">Если вы ничего не бронировали, просто не отвечайте на это письмо.</span>'));
+    '<span style="color:#7a6a5c;font-size:14px">Если вы ничего не бронировали, просто удалите это письмо.</span>'));
   if (!sent.ok) return { ok: false, error: 'mail', message: 'Письмо не отправилось. Проверьте адрес или забронируйте через Telegram.' };
   return { ok: true, email: email, minutes: RB.CODE_MINUTES };
 }
@@ -1313,7 +1313,7 @@ function rbView_(key) {
     booking: {
       id: b.id, title: show.title, when: rbWhen_(start), name: b.name, list: rbList_(b), seats: b.seats, sum: b.sum, kind: b.kind, gift: b.gift,
       status: b.status, wait: b.status === RB.STATUS.WAIT, ready: ready, past: past,
-      deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '', addr: rbAddress_(show), map: rbMapUrl_(),
+      deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '', addr: rbAddress_(show), map: rbMapUrl_(show),
       canCancel: !past && (b.status === RB.STATUS.WAIT || b.status === RB.STATUS.GOING),
       tickets: ready ? b.codes.map(function (c) {
         const t = tkFindTicket_(c);
@@ -1340,12 +1340,21 @@ function rbViewerKeyboard_(withCancel) {
   return { inline_keyboard: rows };
 }
 
-function rbMapUrl_() {
-  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(RB.MAP_QUERY);
+/** Показ в студии (адрес студии или пусто), а не на чужой площадке. */
+function rbAtStudio_(show) {
+  return !show || !show.addr || /Горког|Gorkog/i.test(show.addr);
 }
 
-function rbMapKeyboard_() {
-  return { inline_keyboard: [[{ text: '📍 Открыть на карте', url: rbMapUrl_() }]] };
+function rbMapUrl_(show) {
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(rbAtStudio_(show) ? RB.MAP_QUERY : (show.venue ? show.venue + ', ' : '') + show.addr);
+}
+
+/** Кнопка карты; если показы в разных местах — по кнопке на каждое. */
+function rbMapKeyboard_(shows) {
+  const urls = {};
+  (shows || []).forEach(function (s) { urls[rbMapUrl_(s)] = s && !rbAtStudio_(s) ? s.venue || 'площадка' : 'студия'; });
+  const list = Object.keys(urls);
+  return { inline_keyboard: list.map(function (u) { return [{ text: '📍 Открыть на карте' + (list.length > 1 ? ' · ' + urls[u] : ''), url: u }]; }) };
 }
 
 /** Телефон Анастасии для тех, кто бронировал через email (свойство RB_PHONE), и её Telegram. */
@@ -1363,6 +1372,7 @@ function rbAsk_(b, tail) {
 }
 
 function rbAddress_(show) {
+  if (!rbAtStudio_(show)) return (show.venue ? show.venue + ', ' : '') + show.addr;
   return (show.addr || 'Нови-Сад, Максима Горког 53, кв. 11') + ' — ' + RB.HOWTO;
 }
 
@@ -1438,7 +1448,7 @@ function rbTextCancelled_(b, show, start) {
 function rbTextDayBefore_(b, show, start) {
   const today = Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'yyyyMMdd') === Utilities.formatDate(start, TK.TZ, 'yyyyMMdd');
   return 'Здравствуйте, ' + tkEsc_(b.name) + '! Напоминаем, что ' + (today ? 'сегодня' : 'завтра') + ', ' + rbDay_(start) + ', в ' + show.time +
-    ' ждём вас на спектакль «' + tkEsc_(show.title) + '» в студии МУХА.\n\n' +
+    ' ждём вас на спектакль «' + tkEsc_(show.title) + '»' + (rbAtStudio_(show) ? ' в студии МУХА' : '') + '.\n\n' +
     'Адрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
     '<b>ВНИМАНИЕ: не опаздывайте!</b> Приходите за 10–15 минут до начала. После начала спектакля мы уже не сможем вас впустить.\n\n' +
     (b.channel === 'email' ? 'На входе покажите билет с QR: он в письме с билетами и на вашей странице по кнопке ниже.' : 'На входе покажите билет с QR из этого чата.') +

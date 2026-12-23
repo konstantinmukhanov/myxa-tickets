@@ -1,54 +1,87 @@
-// Сквозная проверка афиши (book/) и страницы студии (studio/) в Chromium; за API — настоящие Билеты.gs + Бронь.gs.
+// Сквозная проверка афиши в Chromium: мини-приложение (book/) и сайт (afisha/, studio/). За API — настоящие Билеты.gs + Бронь.gs + Почтальон.gs.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { install, initData } = require('./gas');
+const { install, installMail, initData } = require('./gas');
 
 const S = install();
 const src = ['Билеты.gs', 'Бронь.gs'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'apps-script', f), 'utf8')).join('\n');
 vm.runInThisContext(src, { filename: 'Билеты.gs+Бронь.gs' });
-let NOW = Utilities.parseDate('22.12.2026 12:00', 'Europe/Belgrade', 'dd.MM.yyyy HH:mm').getTime();
+let NOW = 0;
+const at = (s) => { NOW = Utilities.parseDate(s, 'Europe/Belgrade', 'dd.MM.yyyy HH:mm').getTime(); Object.keys(S.cache).forEach((k) => { if (/^rb_public/.test(k)) delete S.cache[k]; }); };
+at('10.01.2027 12:00');
 globalThis.rbNowMs_ = () => NOW;
-globalThis.tkToday_ = () => 20261222;
+globalThis.tkToday_ = () => Number(Utilities.formatDate(new Date(NOW), 'Europe/Belgrade', 'yyyyMMdd'));
+const TK_TOKEN = '111:TICKETS';
 const RB_TOKEN = '222:REMINDER';
-Object.assign(S.props, { TK_BOT_TOKEN: '111:TICKETS', BOT_TOKEN: RB_TOKEN, WEBAPP_URL: 'https://script.google.com/macros/s/ABC/exec', TK_SCANNER_URL: 'https://example.github.io/' });
+Object.assign(S.props, { TK_BOT_TOKEN: TK_TOKEN, BOT_TOKEN: RB_TOKEN, WEBAPP_URL: 'https://script.google.com/macros/s/ABC/exec', TK_SCANNER_URL: 'https://example.github.io/' });
+const bot = (upd) => tkDoPost({ parameter: { tk: 'bot', key: S.props.TK_WEBHOOK_KEY }, postData: { contents: JSON.stringify(upd) } });
+const K = { id: 111, first_name: 'Константин' };
 const link = tkSetup();
-tkDoPost({ parameter: { tk: 'bot', key: S.props.TK_WEBHOOK_KEY }, postData: { contents: JSON.stringify({ update_id: 5, message: { chat: { id: 111, type: 'private' }, from: { id: 111, first_name: 'Константин' }, text: '/start inv_' + link.split('inv_')[1] } }) } });
+bot({ update_id: 5, message: { chat: { id: 111, type: 'private' }, from: K, text: '/start inv_' + link.split('inv_')[1] } });
+const tpl = 'https://docs.google.com/presentation/d/' + __makeTgTemplate() + '/edit';
+const show = (code, title, date, time, cap, kind, url, o) => {
+  const r = [code, title, date, time, cap, 2000, 6400, 'Studio MYXA', '', 5100, 'Нови-Сад, Максима Горког 53', '4–8 лет', 3600, kind, tpl, '', '', '', url || '', ''];
+  Object.assign(r, o || {});
+  return r;
+};
+[show('D-2001-18', 'Соловей', '20.01.2027', '18:00', 26, 'донат'),
+  show('B-2101-16', 'Финдус и Рождество', '21.01.2027', '16:00', 26, 'да'),
+  show('B-2101-18', 'Финдус и Рождество', '21.01.2027', '18:00', 26, 'да', 'https://tickets.example/findus'),
+  show('B-2301-18', 'Финдус и Рождество', '23.01.2027', '18:00', 22, 'да', 'https://tickets.example/findus23'),
+  show('L-2201-15', 'Почтальон для Клауса', '22.01.2027', '15:00', '', 'ссылка', 'https://tickets.example/klaus', { 7: 'KC Grad', 10: 'Braće Krsmanović 4, Beograd', 11: '7–12 лет' }),
+].forEach((r) => S.sheets['Показы'].appendRow(r));
 const appUrl = rbSetup().replace('https://konstantinmukhanov.github.io/myxa-tickets/', 'https://pages.test/');
-const sh = S.sheets['Показы'];
-const studio = (code, date, time, cap) => [code, 'Финдус и Рождество', date, time, cap, 2000, 6400, 'Studio MYXA', '', 5100, 'Нови-Сад, Максима Горког 53, кв. 11', '4–8 лет', 3600, 'да', ''];
-[studio('F-2812-16', '28.12.2026', '16:00', 26), studio('F-2812-18', '28.12.2026', '18:00', 26), studio('F-3012-16', '30.12.2026', '16:00', 26), studio('F-3012-18', '30.12.2026', '18:00', 26)].forEach((r) => sh.appendRow(r));
-// часть мест уже занята: 22 продано на 30.12 18:00
+const plays = S.sheets['Спектакли'].rows;
+Object.assign(plays.find((r) => r[0] === 'Соловей'), { 2: 'Сказка Андерсена в театре предметов.', 3: '40 минут' });
+// часть мест уже занята: 22 продано на 21.01 18:00 и все на 23.01
 const tk = S.sheets['Билеты'];
-for (let i = 0; i < 22; i++) tk.appendRow(['X' + i, 'F-3012-18', 'обычный', 2000, 'продан', 'b', new Date(), new Date(), 'К', '', '', '']);
+for (let i = 0; i < 22; i++) tk.appendRow(['X' + i, 'B-2101-18', 'обычный', 2000, 'продан', 'b', new Date(), new Date(), 'К', '', '', '']);
+for (let i = 0; i < 22; i++) tk.appendRow(['Y' + i, 'B-2301-18', 'обычный', 2000, 'продан', 'b', new Date(), new Date(), 'К', '', '', '']);
 
 const ANNA = { id: 901, first_name: 'Анна', last_name: 'Петрова', username: 'anna_p' };
+const nb = (s) => String(s).replace(/\u00a0/g, ' ');
+const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r[0]);
 
 (async () => {
   const { chromium } = require('playwright');
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-  const page = await ctx.newPage();
   const root = path.join(__dirname, '..');
-  await ctx.route('https://telegram.org/**', (r) => r.fulfill({ body: '' }));
-  await ctx.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '' }));
-  await ctx.route('https://script.google.com/**', (r) => {
-    const u = new URL(r.request().url());
-    const out = tkDoPost({ parameter: { tk: u.searchParams.get('tk') }, postData: { contents: r.request().postData() } });
-    r.fulfill({ contentType: 'application/json', body: out ? out.content : 'ok', headers: { 'Access-Control-Allow-Origin': '*' } });
-  });
-  await ctx.route('https://pages.test/**', (r) => {
-    const p = new URL(r.request().url()).pathname.replace(/\/$/, '/index.html');
-    const file = path.join(root, p);
-    const type = p.endsWith('.jpg') ? 'image/jpeg' : 'text/html';
-    r.fulfill({ contentType: type, body: fs.readFileSync(file) });
-  });
-  await page.addInitScript(({ initData }) => {
+  const apiCalls = [];
+  const mk = async (viewport) => {
+    const ctx = await browser.newContext({ viewport: viewport || { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    await ctx.route('**/*', (r) => {
+      const u = new URL(r.request().url());
+      if (u.host === 'script.google.com') {
+        apiCalls.push(u.href);
+        const out = tkDoPost({ parameter: { tk: u.searchParams.get('tk') }, postData: { contents: r.request().postData() } });
+        return r.fulfill({ contentType: 'application/json', body: out ? out.content : 'ok', headers: { 'Access-Control-Allow-Origin': '*' } });
+      }
+      let p = u.pathname.replace(/\/$/, '/index.html');
+      if (u.host === 'konstantinmukhanov.github.io') p = p.replace('/myxa-tickets', '');
+      else if (u.host !== 'pages.test') return r.fulfill({ body: '' });
+      p = p.replace(/^\/stand\//, '/');
+      const file = path.join(root, p);
+      const type = { '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css', '.js': 'text/javascript' }[path.extname(p)] || 'text/html';
+      return fs.existsSync(file) ? r.fulfill({ contentType: type, body: fs.readFileSync(file) }) : r.fulfill({ status: 404, body: '' });
+    });
+    return ctx;
+  };
+  const shots = path.join(__dirname, 'shots');
+  fs.mkdirSync(shots, { recursive: true });
+  const errors = [];
+  const watch = (p) => { p.on('pageerror', (e) => errors.push(e.message)); return p; };
+  const shot = (p, n) => p.screenshot({ path: path.join(shots, n + '.png'), fullPage: true });
+  const check = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+  /* ---------- мини-приложение ---------- */
+  const ctx = await mk();
+  await ctx.addInitScript(({ initData }) => {
     const mb = { text: '', shown: false, enabled: true, cb: null };
     window.__mb = mb;
     window.Telegram = { WebApp: {
       initData, initDataUnsafe: {}, ready() {}, expand() {}, close() { window.__closed = true; },
-      setHeaderColor() {}, setBackgroundColor() {}, isVersionAtLeast: () => true,
+      setHeaderColor() {}, setBackgroundColor() {}, isVersionAtLeast: () => true, openLink(u) { window.__opened = u; },
       requestWriteAccess(cb) { window.__asked = (window.__asked || 0) + 1; cb(true); },
       showConfirm(t, cb) { cb(true); }, showAlert(t) { window.__alert = t; },
       HapticFeedback: { notificationOccurred() {} },
@@ -60,72 +93,155 @@ const ANNA = { id: 901, first_name: 'Анна', last_name: 'Петрова', use
       },
     } };
   }, { initData: initData(RB_TOKEN, ANNA) });
-
-  const shots = path.join(__dirname, 'shots');
-  fs.mkdirSync(shots, { recursive: true });
-  const shot = (n) => page.screenshot({ path: path.join(shots, n + '.png'), fullPage: true });
-  const check = (cond, msg) => { if (!cond) throw new Error(msg); };
+  const page = watch(await ctx.newPage());
 
   await page.goto(appUrl);
   await page.waitForSelector('#list:not(.hidden)');
-  const list = await page.textContent('#shows');
-  check(/пн, 28 декабря · 16:00/.test(list) && /Свободно 4 места из 26/.test(list), 'афиша: ' + list);
-  await shot('b1-list');
+  const list = nb(await page.textContent('#shows'));
+  check(/чт, 21 января · 16:00/.test(list) && /Свободно 4 места из 26/.test(list) && /Вход за донат/.test(list) && /40 минут/.test(list), 'афиша: ' + list);
+  check(/Для брони мест нет/.test(list), 'наши места кончились, онлайн-продажа осталась');
+  check(await page.$$eval('[data-buy]', (a) => a.length) === 3, 'кнопки «Купить онлайн»');
+  await shot(page, 'b1-list');
+  await page.click('[data-buy="L-2201-15"]');
+  check(await page.evaluate(() => window.__opened) === 'https://tickets.example/klaus', 'покупка открывается из Telegram');
 
-  await page.click('button[data-book="F-2812-16"]');
+  await page.click('[data-book="B-2101-16"]');
   await page.waitForSelector('#form:not(.hidden)');
-  check((await page.inputValue('#name')) === 'Анна Петрова', 'имя подставлено');
-  check(/@anna_p/.test(await page.textContent('#nick')), 'ник');
+  check((await page.inputValue('#name')) === 'Анна Петрова' && /@anna_p/.test(await page.textContent('#nick')), 'имя и ник подставлены');
+  check(!(await page.isVisible('#email')), 'в Telegram email не спрашиваем');
   await page.click('button[data-k="3"][data-d="1"]');
   await page.click('button[data-k="1"][data-d="1"]');
   check(await page.isDisabled('button[data-k="4"][data-d="1"]'), '4 + 4 > 6 мест — «+» выключен');
-  check((await page.textContent('#tSum')).replace(/\u00a0/g, ' ') === '7 100 дин.', 'сумма');
-  check((await page.evaluate(() => window.__mb.text)).replace(/\u00a0/g, ' ') === 'Забронировать · 7 100 дин.', 'главная кнопка');
-  await shot('b2-form');
+  check(nb(await page.textContent('#tSum')) === '7 100 дин.', 'сумма');
+  check(nb(await page.evaluate(() => window.__mb.text)) === 'Забронировать · 7 100 дин.', 'главная кнопка');
+  await shot(page, 'b2-form');
   await page.evaluate(() => window.__mb.cb());
   await page.waitForSelector('#done:not(.hidden)');
-  const done = await page.textContent('#dText');
-  check(/до ср, 23 декабря в 12:00/.test(done), 'готово: ' + done);
+  check(/до пн, 11 января в 12:00/.test(await page.textContent('#dText')), 'готово');
   check(await page.evaluate(() => window.__asked) === 1, 'разрешение писать спрошено');
-  await shot('b3-done');
-  check(S.sheets['Брони'].rows.slice(1).filter((r) => r && r[0]).length === 1, 'бронь в таблице');
-
+  await shot(page, 'b3-done');
+  await page.click('#moreBtn');
+  await page.waitForSelector('#mine:not(.hidden)');
+  // запись за донат
+  await page.click('[data-book="D-2001-18"]');
+  await page.waitForSelector('#form:not(.hidden)');
+  check(await page.isDisabled('button[data-k="p"][data-d="-1"]'), 'меньше одного нельзя');
+  await page.click('button[data-k="p"][data-d="1"]');
+  await page.click('button[data-k="p"][data-d="1"]');
+  check((await page.evaluate(() => window.__mb.text)) === 'Записаться · 3 человека', 'кнопка записи');
+  await shot(page, 'b6-donate');
+  await page.evaluate(() => window.__mb.cb());
+  await page.waitForSelector('#done:not(.hidden)');
+  check(/3 человека, вход за донат/.test(await page.textContent('#dText')), 'записан');
   await page.click('#moreBtn');
   await page.waitForSelector('#mine:not(.hidden)');
   const mine = await page.textContent('#mine');
-  check(/Ждёт оплаты до ср, 23 декабря в 12:00/.test(mine), 'мои брони: ' + mine);
-  await shot('b4-mine');
-  await page.click('button[data-cancel]');
-  await page.waitForFunction(() => document.querySelector('#mine').classList.contains('hidden'));
-  check(S.sheets['Брони'].rows[1][12] === 'отменена', 'отменена в таблице');
-
-  // показ, где мест меньше, чем просят
-  await page.click('button[data-book="F-3012-18"]');
+  check(/Ждёт оплаты до пн, 11 января в 12:00/.test(mine) && /Вход за донат/.test(mine), 'мои билеты: ' + mine);
+  await shot(page, 'b4-mine');
+  for (let left = 2; left > 0; left--) {
+    await page.click('button[data-cancel]');
+    await page.waitForFunction((n) => !document.querySelector('#list').classList.contains('hidden') && document.querySelectorAll('button[data-cancel]').length === n, left - 1);
+  }
+  check(bookings().every((r) => r[12] === 'отменена'), 'обе отменены');
+  await page.click('[data-book="B-2101-18"]');
   await page.click('button[data-k="3"][data-d="1"]');
   check(await page.isDisabled('button[data-k="2"][data-d="1"]'), 'свободно 4: после 3 мест «на 2» уже нельзя');
   await page.click('#backBtn');
-
-  // бронь закрыта за сутки
-  NOW = Utilities.parseDate('27.12.2026 16:30', 'Europe/Belgrade', 'dd.MM.yyyy HH:mm').getTime();
-  delete S.cache.rb_public;
+  at('20.01.2027 18:30');
   await page.reload();
   await page.waitForSelector('#list:not(.hidden)');
   check(/Бронь закрыта, билеты на входе/.test(await page.textContent('#shows')), 'закрыто');
-  await shot('b5-closed');
+  await shot(page, 'b5-closed');
 
-  // страница студии для рекламы
-  NOW = Utilities.parseDate('22.12.2026 12:00', 'Europe/Belgrade', 'dd.MM.yyyy HH:mm').getTime();
-  delete S.cache.rb_public;
-  const p2 = await ctx.newPage();
-  await p2.goto('https://pages.test/studio/?src=meta');
-  await p2.waitForSelector('a.btn[data-slot]');
-  const hrefs = await p2.$$eval('a.btn[data-slot]', (as) => as.map((a) => a.href));
-  check(hrefs[0] === 'https://t.me/myxa_reminder_bot/afisha?startapp=F-2812-16', 'ссылка в Telegram: ' + hrefs[0]);
-  const txt = await p2.textContent('#days');
-  check(/28 декабря/.test(txt) && /свободно 4 места/.test(txt), 'страница: ' + txt);
-  await p2.screenshot({ path: path.join(shots, 's1-studio.png'), fullPage: true });
-  const hits = S.sheets['Переходы'].rows.slice(1).filter((r) => r && r[0]);
-  check(hits.some((r) => r[1] === 'открыл страницу' && r[2] === 'meta' && r[3] === 'findus-studio'), 'счётчик');
+  /* ---------- сайт без email ---------- */
+  at('10.01.2027 12:00');
+  const site = await mk();
+  const p = watch(await site.newPage());
+  await p.goto('https://pages.test/studio/?src=meta');
+  await p.waitForSelector('#list:not(.hidden)');
+  check((await p.getAttribute('[data-book="B-2101-16"]', 'href')) === 'https://t.me/myxa_reminder_bot/afisha?startapp=B-2101-16', 'email выключен — сразу Telegram');
+  const hits = () => S.sheets['Переходы'].rows.slice(1).filter((r) => r && r[0]);
+  check(hits().some((r) => r[1] === 'открыл страницу' && r[2] === 'meta' && r[3] === 'afisha'), 'счётчик');
+
+  /* ---------- сайт с email ---------- */
+  installMail(S, 100);
+  S.props.RB_PHONE = '+381 00 000 000';
+  await p.goto('https://pages.test/afisha/?api=' + encodeURIComponent('https://script.google.com/macros/s/EVIL/exec?tk=rb'));
+  await p.waitForSelector('#list:not(.hidden)');
+  check(!apiCalls.some((u) => u.includes('EVIL')), 'чужой сервер из адреса страницы не принимаем');
+  await shot(p, 's1-site');
+  await p.click('[data-book="B-2101-16"]');
+  await p.waitForSelector('#where:not(.hidden)');
+  check((await p.getAttribute('#wTg', 'href')).endsWith('startapp=B-2101-16'), 'ссылка в Telegram');
+  await shot(p, 's2-where');
+  await p.click('#wMail');
+  await p.fill('#name', 'Мария');
+  await p.click('button[data-k="2"][data-d="1"]');
+  check(await p.isDisabled('#submit'), 'без email нельзя');
+  await p.fill('#email', 'maria@example.com');
+  await p.fill('#contact', '+381 11 222 333');
+  await shot(p, 's3-form');
+  await p.click('#submit');
+  await p.waitForSelector('#codeBox:not(.hidden)');
+  const code = S.mails[0].subject.slice(0, 6);
+  await p.fill('#code', code === '111111' ? '222222' : '111111');
+  await p.click('#cSubmit');
+  await p.waitForSelector('#cErr:not(.hidden)');
+  await shot(p, 's4-code');
+  await p.fill('#code', code);
+  await p.press('#code', 'Enter');
+  await p.waitForSelector('#done:not(.hidden)');
+  check(/maria@example\.com/.test(await p.textContent('#dNote')), 'куда ушло письмо');
+  await shot(p, 's5-done');
+  await p.click('#dMy');
+  await p.waitForSelector('#my:not(.hidden)');
+  check(/Ждёт оплаты/.test(await p.textContent('#my')) && /Viber/.test(await p.textContent('#my')), 'моя бронь');
+  await shot(p, 's6-my-wait');
+  const id = bookings().find((r) => r[24] === 'maria@example.com')[0];
+  bot({ update_id: 900, callback_query: { id: 'q', from: K, data: 'rb|ok|' + id, message: { chat: { id: 111 }, message_id: 7 } } });
+  tkRunJobs();
+  await p.reload();
+  await p.waitForSelector('#my:not(.hidden)');
+  check(await p.$('#my .qr img') && !(await p.$('#mCancel')), 'билет с QR, отменить выкупленную нельзя');
+  await shot(p, 's7-my-ticket');
+
+  // запись за донат по email и отмена по ссылке
+  await p.click('#mList');
+  await p.waitForSelector('#list:not(.hidden)');
+  check(!p.url().includes('my='), 'ключ убран из адреса');
+  await p.click('[data-book="D-2001-18"]');
+  await p.click('#wMail');
+  await p.fill('#email', 'oleg@example.com');
+  await p.fill('#name', 'Олег');
+  await p.click('#submit');
+  await p.waitForSelector('#codeBox:not(.hidden)');
+  await p.fill('#code', S.mails[S.mails.length - 1].subject.slice(0, 6));
+  await p.click('#cSubmit');
+  await p.waitForSelector('#done:not(.hidden)');
+  await p.click('#dMy');
+  await p.waitForSelector('#mCancel');
+  await p.click('#mCancel');
+  check(/Да, не приду/.test(await p.textContent('#mCancel')), 'второе нажатие подтверждает');
+  await p.click('#mCancel');
+  await p.waitForFunction(() => /Запись отменена/.test(document.querySelector('#myBox').textContent));
+  await p.goto('https://pages.test/afisha/?my=ABC');
+  await p.waitForSelector('#fatal:not(.hidden)');
+
+  // стенд берёт сервер из адреса; узкий и широкий экран без горизонтальной прокрутки
+  await p.goto('https://pages.test/stand/afisha/?api=' + encodeURIComponent('https://script.google.com/macros/s/STAND/exec?tk=rb'));
+  await p.waitForSelector('#list:not(.hidden)');
+  check(apiCalls.some((u) => u.includes('/STAND/')) && await p.$('.stand'), 'стенд');
+  for (const w of [320, 1200]) {
+    await p.setViewportSize({ width: w, height: 800 });
+    check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'ширина ' + w);
+    await shot(p, 's8-' + w);
+  }
+  fs.writeFileSync(path.join(shots, 'letter.html'), '<meta charset="utf-8">' + S.mails.map((m) => '<h3>' + m.subject + '</h3>' + m.htmlBody).join(''));
+  const lp = await site.newPage();
+  await lp.goto('file://' + path.join(shots, 'letter.html')).catch(() => {});
+  await lp.setContent(S.mails.map((m) => '<p>' + m.subject + '</p>' + m.htmlBody).join(''));
+  await shot(lp, 'm1-letters');
+  check(!errors.length, 'ошибки на странице: ' + errors.join('; '));
   await browser.close();
-  console.info('UI брони: всё работает. Снимки — test/shots/b*.png, s1-studio.png');
-})().catch((e) => { process.stderr.write(String(e.stack)); process.exit(1); });
+  console.info('UI афиши: всё работает. Снимки — test/shots/');
+})().catch((e) => { process.stderr.write(String(e.stack) + '\n'); process.exit(1); });
