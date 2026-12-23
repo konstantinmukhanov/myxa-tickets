@@ -414,6 +414,62 @@ ok('прошедшие показы пропадают из афиши; биле
   assert(r.sub.endsWith('семейный, 2 чел.'));
 });
 
+ok('закрытие продаж: отчёт по открытым, подтверждение, стоп продаж, проверка на входе работает, открыть снова', () => {
+  at('29.12.2026 09:00');
+  botMsg(KOSTYA, '/report');
+  let m = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
+  assert(m.text.includes('🟢 <b>Открытые продажи</b>'));
+  assert(/На руках по открытым продажам: [\d ]+ дин\./.test(m.text));
+  assert(m.text.includes('Всего за всё время'));
+  const btn = m.reply_markup.inline_keyboard.map((r) => r[0]).find((b) => b.callback_data === 'cl|F-2812-18');
+  assert(btn && btn.text.startsWith('🔒 Закрыть: 28.12 18:00'));
+  // напоминание наутро после показа — с 10:00, один раз
+  let n = mark();
+  rbTick();
+  assert(!since(n, TK_TOKEN, 'sendMessage').some((c) => c.payload.text.includes('закройте продажи')), 'до 10:00 молчит');
+  at('29.12.2026 10:05');
+  rbTick();
+  const rem = since(n, TK_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('закройте продажи'));
+  assert(rem.some((c) => c.payload.text.includes('28.12 в 18:00')) && rem.every((c) => String(c.payload.chat_id) === '111'), 'только админам');
+  n = mark();
+  rbTick();
+  assert(!since(n, TK_TOKEN, 'sendMessage').some((c) => c.payload.text.includes('закройте продажи')), 'второй раз не напоминает');
+  // закрытие с подтверждением
+  botBtn(NASTYA, 'cl|F-3012-18');
+  assert.strictEqual(answerText(), 'Только для администраторов');
+  botBtn(KOSTYA, 'cl|F-3012-18', 700);
+  m = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
+  assert(m.text.includes('Закрыть продажи') && m.reply_markup.inline_keyboard[0][0].callback_data === 'clx|F-3012-18');
+  assert(!tkShow_('F-3012-18').closed, 'без подтверждения не закрыто');
+  botBtn(KOSTYA, 'clx|F-3012-18', 700);
+  const sh = tkShow_('F-3012-18');
+  assert(sh.closed && sh.closedBy === 'Константин');
+  // бронь и афиша
+  assert(!rb(null, { action: 'public' }).shows.some((x) => x.code === 'F-3012-18'));
+  assert.strictEqual(rb({ id: 990, first_name: 'Поздний' }, { action: 'book', show: 'F-3012-18', name: 'Поздний', n: { 1: 1 } }).error, 'show');
+  // продажа на входе остановлена, проверка работает
+  const freshAll = rows('Билеты').filter((t) => t[1] === 'F-2812-18' && t[4] === 'создан');
+  const fresh = freshAll[0];
+  const scanApi = (mode, code) => JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode, show: 'F-2812-18', code }) } }).content).result;
+  assert.strictEqual(scanApi('sell', freshAll[1][0]).level, 'ok', 'до закрытия продаётся');
+  S.sheets['Показы'].rows.forEach((r) => { if (r[0] === 'F-2812-18') { r[15] = '29.12.2026 10:10:00'; r[16] = 'Константин'; } });
+  const door = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'door', show: 'F-2812-18', code: fresh[0] }) } }).content).result;
+  assert.strictEqual(door.title, 'Продажи закрыты');
+  assert.strictEqual(scanApi('gift', freshAll[2][0]).title, 'Продажи закрыты');
+  const chk = scanApi('check', freshAll[1][0]);
+  assert(chk.title.startsWith('Проходите'), 'на входе QR проверяется: ' + chk.title);
+  // выпуск новых бумажных — нельзя
+  botBtn(KOSTYA, 'n|F-2812-18');
+  assert.strictEqual(answerText(), 'Продажи на этот показ закрыты');
+  // отчёт: закрытые отдельно, деньги ушли из «на руках»
+  botMsg(KOSTYA, '📊 Отчёт');
+  m = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
+  assert(m.text.includes('🔒 <b>Закрытые</b>') && m.text.includes('Финдус и Рождество, 30.12 в 18:00 — '));
+  assert(m.reply_markup.inline_keyboard.some((r) => r[0].callback_data === 'op|F-3012-18'));
+  botBtn(KOSTYA, 'op|F-3012-18', 701);
+  assert(!tkShow_('F-3012-18').closed);
+});
+
 ok('rbCheckTicketImage: пробный билет администратору от напоминалки', () => {
   at('28.12.2026 10:00');
   const n = mark();

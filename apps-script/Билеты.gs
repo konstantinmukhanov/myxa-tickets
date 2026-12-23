@@ -19,7 +19,7 @@ const TK = {
   SHEET_LOG: 'Билеты · журнал',
   SHEET_TEAM: 'Билеты · команда',
   SHOWS_HEADERS: ['Код', 'Спектакль', 'Дата', 'Время', 'Мест', 'Обычный, дин.', 'Семейный на 4, дин.', 'Площадка', 'Макет', 'Семейный на 3, дин.', 'Адрес', 'Возраст',
-    'На двоих, дин.', 'Бронь', 'Макет Telegram'],
+    'На двоих, дин.', 'Бронь', 'Макет Telegram', 'Продажи закрыты', 'Закрыл продажи'],
   TICKETS_HEADERS: ['Код', 'Показ', 'Тип', 'Цена, дин.', 'Статус', 'Партия', 'Создан', 'Продан', 'Продал', 'Прошёл', 'Пропустил', 'Подарок'],
   LOG_HEADERS: ['Время', 'chat_id', 'Кто', 'Режим', 'Код', 'Показ', 'Результат', 'Подробности'],
   TEAM_HEADERS: ['chat_id', 'Имя', 'Ник', 'Роль', 'Добавлен', 'Активен'],
@@ -42,7 +42,7 @@ const TK = {
 
 // индексы колонок (с нуля)
 const TK_T = { code: 0, show: 1, type: 2, price: 3, status: 4, batch: 5, created: 6, sold: 7, soldBy: 8, inAt: 9, inBy: 10, gift: 11 };
-const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11, pricePair: 12, book: 13, tgTpl: 14 };
+const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11, pricePair: 12, book: 13, tgTpl: 14, closedAt: 15, closedBy: 16 };
 
 // Типы билетов. price — поле показа с ценой; тип без цены у показа не предлагается.
 const TK_TYPES = {
@@ -295,6 +295,9 @@ function tkShows_() {
         pricePair: Number(String(r[TK_S.pricePair] || '').replace(/[^\d]/g, '')) || 0,
         book: /^(да|yes|1)$/i.test(String(r[TK_S.book] || '').trim()),
         tgTpl: String(r[TK_S.tgTpl] || '').trim(),
+        closedAt: String(r[TK_S.closedAt] || '').trim(), // «Продажи закрыты»: дата, когда админ закрыл продажи и сверил деньги
+        closedBy: String(r[TK_S.closedBy] || '').trim(),
+        closed: !!String(r[TK_S.closedAt] || '').trim(),
         venue: String(r[TK_S.venue]).trim(),
         addr: String(r[TK_S.addr] || '').trim(),
         age: String(r[TK_S.age] || '').trim(),
@@ -531,6 +534,10 @@ function tkScan_(member, mode, showCode, rawText) {
       }
       const now = new Date();
       const fam = info.persons > 1 ? ' · семейный, ' + info.persons + ' чел.' : '';
+      if (t.status === TK.STATUS.NEW && show && show.closed) {
+        tkLog_(member, mode, code, t.show, 'продажи закрыты', '');
+        return { level: 'err', title: 'Продажи закрыты', sub: info.show + ' — продавать на этот показ нельзя.', ticket: info };
+      }
       if (t.status === TK.STATUS.NEW) {
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.IN);
         sh.getRange(t.row, TK_T.sold + 1, 1, 4).setValues([[now, member.name, now, member.name]]);
@@ -559,6 +566,10 @@ function tkScan_(member, mode, showCode, rawText) {
           sub: (t.gift ? 'Подарил(а) ' : 'Продал(а) ') + (t.soldBy || '—') + ' в ' + tkHm_(t.sold) + (t.status === TK.STATUS.IN ? '. Уже прошёл на вход.' : '.'),
           ticket: info, stats: tkStatsBrief_(t.show, show),
         };
+      }
+      if (show && show.closed) {
+        tkLog_(member, mode, code, t.show, 'продажи закрыты', '');
+        return { level: 'err', title: 'Продажи закрыты', sub: info.show + ' — продавать и дарить на этот показ нельзя.', ticket: info };
       }
       const gift = mode === 'gift';
       sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
@@ -696,7 +707,7 @@ function tkApi_(e) {
 function tkApiShows_() {
   const today = tkToday_();
   return tkShows_()
-    .map(function (s) { return { code: s.code, label: tkShowLabel_(s), day: tkShowDay_(s), cap: s.cap }; })
+    .map(function (s) { return { code: s.code, label: tkShowLabel_(s) + (s.closed ? ' · 🔒' : ''), day: tkShowDay_(s), cap: s.cap, closed: s.closed }; })
     .filter(function (s) { return !s.day || s.day >= today - 1; })
     .sort(function (a, b) { return a.day - b.day || (a.label < b.label ? -1 : 1); });
 }
@@ -859,7 +870,7 @@ function tkHandleUpdate_(update) {
       return tkSend_(chatId, tkShowsText_());
     case 'report':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Отчёт доступен администраторам.');
-      return tkSend_(chatId, tkReportText_());
+      return tkSend_(chatId, tkReportText_(), tkReportKeyboard_());
     case 'bron':
       if (!rbIsBooker_(member)) return tkSend_(chatId, 'Брони ведут Константин и Настя.');
       return tkSend_(chatId, rbSummaryText_());
@@ -906,7 +917,7 @@ function tkHelpText_(m) {
     s += '\n\n<b>Для администратора</b>\n' +
       '🖨 Выпустить (/new) — билеты в PDF для печати\n' +
       '🧪 Образец (/preview) — пробный лист по макету, без выпуска\n' +
-      '📊 Отчёт (/report) — продажи и наличные\n' +
+      '📊 Отчёт (/report) — наличные: открытые продажи по продавцам и всего; под отчётом — «🔒 Закрыть» продажи по показу\n' +
       '🎫 Брони (/bron) — брони на показы в студии: продано, ждут оплаты, свободно\n' +
       '🚫 Аннулировать (/void) — потерянный билет\n' +
       '➕ Пригласить (/invite) · 👥 Команда (/team)';
@@ -926,35 +937,127 @@ function tkShowsText_() {
   }).join('\n');
 }
 
+/**
+ * Отчёт по наличным: бумажные билеты и выкупленные брони.
+ * «Открытые продажи» — показы, по которым продажи ещё не закрыты: эти деньги пока на руках у продавцов.
+ * Закрытие (кнопка «🔒 Закрыть» под отчётом) = стоп продаж + деньги сверены и сданы.
+ */
 function tkReportText_() {
-  const shows = tkShows_();
+  const shows = tkShows_().sort(function (a, b) { return tkShowDay_(a) - tkShowDay_(b) || (a.time < b.time ? -1 : 1); });
   if (!shows.length) return 'Показов нет.';
-  let total = 0;
-  let gifts = 0;
-  const sellers = {};
-  const givers = {};
-  const lines = shows.map(function (s) {
+  const all = { cash: 0, sellers: {}, gifts: 0, givers: {} };
+  const open = { cash: 0, sellers: {} };
+  const add = function (acc, bySeller) {
+    Object.keys(bySeller).forEach(function (k) { acc[k] = (acc[k] || 0) + bySeller[k]; });
+  };
+  const openLines = [];
+  const closedLines = [];
+  shows.forEach(function (s) {
     const st = tkStats_(s.code);
-    total += st.cash;
-    gifts += st.giftTickets;
-    Object.keys(st.bySeller).forEach(function (k) { sellers[k] = (sellers[k] || 0) + st.bySeller[k]; });
-    Object.keys(st.byGiver).forEach(function (k) { givers[k] = (givers[k] || 0) + st.byGiver[k]; });
-    return '<b>' + tkEsc_(tkShowLabel_(s)) + '</b>\n' +
-      'продано билетов: ' + st.soldTickets + ' (' + st.soldPersons + ' мест)' +
+    if (!st.created && !s.closed) return; // по показу ничего не выпускали и не продавали
+    all.cash += st.cash;
+    all.gifts += st.giftTickets;
+    add(all.sellers, st.bySeller);
+    add(all.givers, st.byGiver);
+    const who = Object.keys(st.bySeller).map(function (k) { return tkEsc_(k) + ' ' + tkMoney_(st.bySeller[k]); }).join(', ');
+    if (s.closed) {
+      closedLines.push('• ' + tkEsc_(tkShowLabel_(s)) + ' — ' + tkMoney_(st.cash) + ' дин.' +
+        ' · закрыто ' + tkEsc_(tkShortDate_(s.closedAt)) + (s.closedBy ? ' (' + tkEsc_(s.closedBy) + ')' : ''));
+      return;
+    }
+    open.cash += st.cash;
+    add(open.sellers, st.bySeller);
+    openLines.push('<b>' + tkEsc_(tkShowLabel_(s)) + '</b>' + (tkShowDay_(s) && tkShowDay_(s) < tkToday_() ? ' · прошёл' : '') + '\n' +
+      'продано: ' + st.soldTickets + ' бил. (' + st.soldPersons + ' мест)' +
       (st.giftTickets ? ' · подарено: ' + st.giftTickets + ' (' + st.giftPersons + ' мест)' : '') +
       ' · пришло: ' + st.inPersons +
-      '\nналичными: ' + tkMoney_(st.cash) + ' дин.';
+      '\nналичными: ' + tkMoney_(st.cash) + ' дин.' + (who ? ' — ' + who : ''));
   });
-  const sel = Object.keys(sellers).map(function (k) { return '• ' + tkEsc_(k) + ': ' + tkMoney_(sellers[k]) + ' дин.'; });
-  return '<b>Бумажные билеты, наличные</b>\n\n' + lines.join('\n\n') +
-    '\n\n<b>Итого: ' + tkMoney_(total) + ' дин.</b>' + (sel.length ? '\nПо продавцам:\n' + sel.join('\n') : '') +
-    (gifts ? '\n\n🎁 Подарено билетов: ' + gifts + '\n' + Object.keys(givers).map(function (k) {
-      return '• ' + tkEsc_(k) + ': ' + givers[k];
-    }).join('\n') : '');
+  const list = function (o) {
+    return Object.keys(o).map(function (k) { return '• ' + tkEsc_(k) + ': ' + tkMoney_(o[k]) + ' дин.'; }).join('\n');
+  };
+  let out = '<b>Наличные: бумажные билеты и выкупленные брони</b>\n\n' +
+    '🟢 <b>Открытые продажи</b>\n' + (openLines.length ? openLines.join('\n\n') : 'нет') +
+    '\n\n<b>На руках по открытым продажам: ' + tkMoney_(open.cash) + ' дин.</b>' +
+    (Object.keys(open.sellers).length ? '\n' + list(open.sellers) : '');
+  if (closedLines.length) out += '\n\n🔒 <b>Закрытые</b>\n' + closedLines.join('\n');
+  out += '\n\n<b>Всего за всё время: ' + tkMoney_(all.cash) + ' дин.</b>' + (Object.keys(all.sellers).length ? '\n' + list(all.sellers) : '');
+  if (all.gifts) out += '\n\n🎁 Подарено билетов: ' + all.gifts + '\n' + Object.keys(all.givers).map(function (k) { return '• ' + tkEsc_(k) + ': ' + all.givers[k]; }).join('\n');
+  return out;
+}
+
+/** Кнопки под отчётом: закрыть продажи по открытым показам, вернуть недавно закрытые. */
+function tkReportKeyboard_() {
+  const today = tkToday_();
+  const rows = [];
+  tkShows_()
+    .sort(function (a, b) { return tkShowDay_(a) - tkShowDay_(b) || (a.time < b.time ? -1 : 1); })
+    .forEach(function (s) {
+      const label = tkShortDate_(s.date) + ' ' + s.time + ' · ' + s.title;
+      if (!s.closed) {
+        if (tkStats_(s.code).created || (tkShowDay_(s) && tkShowDay_(s) < today)) rows.push([{ text: '🔒 Закрыть: ' + label, callback_data: 'cl|' + s.code }]);
+      } else if (!tkShowDay_(s) || tkShowDay_(s) >= today - 1) {
+        rows.push([{ text: '🔓 Открыть снова: ' + label, callback_data: 'op|' + s.code }]);
+      }
+    });
+  return rows.length ? { inline_keyboard: rows.slice(0, 20) } : null;
+}
+
+/** Деньги по показу для текста подтверждения. */
+function tkCashLine_(st) {
+  const who = Object.keys(st.bySeller).map(function (k) { return tkEsc_(k) + ' — ' + tkMoney_(st.bySeller[k]); }).join(', ');
+  return tkMoney_(st.cash) + ' дин.' + (who ? ' (' + who + ')' : '');
+}
+
+/** Записать / снять «Продажи закрыты» в листе «Показы». */
+function tkSetClosed_(show, member, closed) {
+  const sh = tkSheet_(TK.SHEET_SHOWS);
+  const n = sh.getLastRow() - 1;
+  const codes = sh.getRange(2, TK_S.code + 1, n, 1).getDisplayValues();
+  for (let i = 0; i < codes.length; i++) {
+    if (String(codes[i][0]).trim().toUpperCase() === show.code.toUpperCase()) {
+      sh.getRange(i + 2, TK_S.closedAt + 1, 1, 2).setValues([closed ? [tkNow_(), member.name] : ['', '']]);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Сколько мест в бронях «ждёт оплаты» на показ (если подключена бронь). */
+function tkWaitingBookings_(code) {
+  if (typeof rbBookings_ !== 'function') return 0;
+  try {
+    return rbBookings_().filter(function (b) { return b.show.toUpperCase() === code.toUpperCase() && b.status === RB.STATUS.WAIT; }).length;
+  } catch (err) { return 0; }
+}
+
+/**
+ * Напоминание администраторам на следующий день после показа (с 10:00), если продажи не закрыты.
+ * Вызывается из таймера rbTick (раз в 10 минут). Каждый показ — один раз.
+ */
+function tkRemindClose_() {
+  const now = new Date(typeof rbNowMs_ === 'function' ? rbNowMs_() : Date.now());
+  if (Number(Utilities.formatDate(now, TK.TZ, 'HH')) < 10) return;
+  const today = Number(Utilities.formatDate(now, TK.TZ, 'yyyyMMdd'));
+  const props = PropertiesService.getScriptProperties();
+  const done = String(props.getProperty('TK_CLOSE_REMINDED') || '').split(',').filter(Boolean);
+  const admins = tkTeam_().filter(function (m) { return m.active && tkIsAdmin_(m); });
+  tkShows_().forEach(function (s) {
+    const day = tkShowDay_(s);
+    if (s.closed || !day || day >= today || done.indexOf(s.code) >= 0) return;
+    done.push(s.code);
+    const st = tkStats_(s.code);
+    if (!st.created) return;
+    admins.forEach(function (m) {
+      tkSend_(m.id, '🔒 Показ <b>' + tkEsc_(tkShowLabel_(s)) + '</b> прошёл — закройте продажи и сверьте деньги.\n' +
+        'Наличными: ' + tkCashLine_(st) + '.', { inline_keyboard: [[{ text: '🔒 Закрыть продажи', callback_data: 'cl|' + s.code }]] });
+    });
+  });
+  props.setProperty('TK_CLOSE_REMINDED', done.slice(-200).join(','));
 }
 
 function tkAskShow_(chatId, kind) {
-  const shows = tkApiShows_();
+  const shows = tkApiShows_().filter(function (s) { return kind !== 'n' || !s.closed; });
   if (!shows.length) return tkSend_(chatId, 'Нет ближайших показов. Добавьте их на лист «Показы».');
   return tkSend_(chatId, kind === 'n' ? '🖨 На какой показ выпустить билеты?' : '🧪 Образец для какого показа?', {
     inline_keyboard: shows.map(function (s) { return [{ text: s.label, callback_data: kind + '|' + s.code }]; }),
@@ -999,11 +1102,45 @@ function tkHandleCallback_(q) {
     case 'rb': // кнопки под сообщениями о бронях
       if (!rbIsBooker_(member)) return answer('Брони ведут Константин и Настя');
       return rbStaffCallback_(q, member, parts, answer);
+    case 'cl': // закрыть продажи → подтверждение
+    case 'clx': // подтверждено
+    case 'op': { // открыть снова
+      if (!admin) return answer('Только для администраторов');
+      const show = tkShow_(parts[1]);
+      if (!show) return answer('Показ не найден');
+      const label = tkEsc_(tkShowLabel_(show));
+      if (parts[0] === 'cl') {
+        if (show.closed) return answer('Уже закрыто');
+        answer();
+        const st = tkStats_(show.code);
+        const wait = tkWaitingBookings_(show.code);
+        return tkSend_(chatId, '🔒 Закрыть продажи: <b>' + label + '</b>?\n\n' +
+          'Бот перестанет продавать, дарить и бронировать на этот показ; QR на входе по-прежнему проверяются.\n' +
+          'Наличные ' + tkCashLine_(st) + ' будут считаться сданными и уйдут из «открытых продаж».' +
+          (wait ? '\n⚠️ Ждут оплаты броней: ' + wait + ' — выкупить их будет нельзя.' : ''), {
+            inline_keyboard: [[{ text: 'Да, закрыть', callback_data: 'clx|' + show.code }, { text: 'Отмена', callback_data: 'clno|' + show.code }]],
+          });
+      }
+      const lock = tkLock_();
+      lock.waitLock(20000);
+      try { tkSetClosed_(show, member, parts[0] === 'clx'); } finally { lock.releaseLock(); }
+      try { CacheService.getScriptCache().remove('rb_public'); } catch (err) {}
+      tkLog_(member, parts[0] === 'clx' ? 'закрытие' : 'открытие', '', show.code, parts[0] === 'clx' ? 'продажи закрыты' : 'продажи открыты',
+        parts[0] === 'clx' ? 'наличными ' + tkStats_(show.code).cash + ' дин.' : '');
+      answer(parts[0] === 'clx' ? 'Продажи закрыты' : 'Продажи открыты');
+      return tkEdit_(chatId, mid, parts[0] === 'clx'
+        ? '🔒 Продажи закрыты: <b>' + label + '</b>\nНаличные ' + tkCashLine_(tkStats_(show.code)) + ' — сданы.'
+        : '🔓 Продажи снова открыты: <b>' + label + '</b>');
+    }
+    case 'clno':
+      answer();
+      return tkEdit_(chatId, mid, 'Продажи не закрыты.');
     case 'n': // показ выбран → тип
     case 'p': {
       if (!admin) return answer('Только для администраторов');
       const show = tkShow_(parts[1]);
       if (!show) return answer('Показ не найден');
+      if (parts[0] === 'n' && show.closed) return answer('Продажи на этот показ закрыты');
       answer();
       if (parts[0] === 'p') {
         tkEdit_(chatId, mid, '🧪 Готовлю образец: ' + tkEsc_(tkShowLabel_(show)) + '…');
@@ -1079,6 +1216,7 @@ function tkClearState_(chatId) {
 function tkStartBatch_(chatId, member, showCode, type, count, preview) {
   const show = tkShow_(showCode);
   if (!show) return tkSend_(chatId, 'Показ ' + tkEsc_(showCode) + ' не найден.');
+  if (show.closed && !preview) return tkSend_(chatId, '🔒 Продажи на ' + tkEsc_(tkShowLabel_(show)) + ' закрыты — новые билеты не выпускаю.');
   if (!TK_TYPES[type]) type = 'regular';
   if (!(count >= 1)) return tkSend_(chatId, 'Нужно число от 1.');
   if (count > TK.MAX_BATCH) return tkSend_(chatId, 'За один раз — не больше ' + TK.MAX_BATCH + ' билетов.');

@@ -328,7 +328,8 @@ ok('/shows и /report', () => {
   assert(shows.includes('Продано мест: 2 из 80 · прошло: 1 · выпущено билетов: 12'));
   botMsg(ADMIN, '/report');
   const rep = lastTg('sendMessage').payload.text;
-  assert(rep.includes('Итого: 11 750 дин.'));
+  assert(rep.includes('Всего за всё время: 11 750 дин.'));
+  assert(rep.includes('Открытые продажи'));
   assert(rep.includes('Константин: 6 750 дин.'));
   assert(rep.includes('Ксения: 5 000 дин.'));
 });
@@ -360,7 +361,7 @@ ok('кнопка «Аннулировать»: спрашивает код, по
 ok('подарок: бесплатный билет занимает место, но не идёт в кассу', () => {
   assert.strictEqual(S.sheets['Билеты'].rows[0][11], 'Подарок');
   botMsg(ADMIN, '/report');
-  const before = lastTg('sendMessage').payload.text.match(/Итого: [^<]+/)[0];
+  const before = lastTg('sendMessage').payload.text.match(/Всего за всё время: [^<]+/)[0];
   const st0 = api(ADMIN, { action: 'stats', show: 'F-1912-13' }).stats;
   let r = api(KSENIA, { action: 'scan', mode: 'gift', code: findus[9] }).result;
   assert.strictEqual(r.level, 'ok');

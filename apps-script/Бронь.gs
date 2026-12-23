@@ -250,7 +250,7 @@ function rbFree_(show, held) {
 function rbShows_() {
   const now = rbNowMs_();
   return tkShows_()
-    .filter(function (s) { return s.book; })
+    .filter(function (s) { return s.book && !s.closed; })
     .map(function (s) { return { show: s, start: rbStart_(s) }; })
     .filter(function (x) { return x.start && x.start.getTime() > now; })
     .sort(function (a, b) { return a.start - b.start; });
@@ -372,7 +372,7 @@ function rbBook_(user, req) {
   let start;
   try {
     show = tkShow_(req.show);
-    start = show && show.book ? rbStart_(show) : null;
+    start = show && show.book && !show.closed ? rbStart_(show) : null;
     if (!start) return { ok: false, error: 'show', message: 'Показ не найден.' };
     const now = rbNowMs_();
     if (now >= rbBookingClosesAt_(start).getTime()) {
@@ -565,6 +565,7 @@ function rbStaffCallback_(q, member, parts, answer) {
     if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже ' + (b.status === RB.STATUS.EXPIRED ? 'снята по сроку — продайте бумажный билет' : b.status));
     show = tkShow_(b.show);
     if (!show) return answer('Показ ' + b.show + ' не найден в «Показах»');
+    if (show.closed && act === 'ok') return answer('Продажи на этот показ закрыты');
     if (act === 'xx') {
       rbClose_(b, RB.STATUS.CANCELLED, member.name);
     } else {
@@ -634,8 +635,9 @@ function rbSummaryText_() {
 
 /* ===================== Таймер: сроки и напоминания ===================== */
 
-/** Раз в 10 минут: снимает просроченные брони, напоминает о сроке и накануне спектакля. */
+/** Раз в 10 минут: снимает просроченные брони, напоминает о сроке и накануне спектакля, а наутро после показа — закрыть продажи. */
 function rbTick() {
+  try { tkRemindClose_(); } catch (err) { console.error(err && err.stack ? err.stack : err); }
   const lock = tkLock_();
   if (!lock.tryLock(20000)) return;
   const todo = [];
