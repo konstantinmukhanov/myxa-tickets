@@ -129,15 +129,7 @@ function tkHit_(p) {
   const n = Number(cache.get(ck) || 0);
   if (n >= TK.HITS_PER_SESSION) return; // защита от накрутки
   cache.put(ck, String(n + 1), 21600);
-  const ss = SpreadsheetApp.getActive();
-  let sh = ss.getSheetByName(TK.SHEET_HITS);
-  if (!sh) {
-    sh = ss.insertSheet(TK.SHEET_HITS);
-    sh.getRange(1, 1, 1, TK.HITS_HEADERS.length).setValues([TK.HITS_HEADERS]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-    sh.getRange('C:I').setNumberFormat('@'); // «19.12 16:00» — текст, а не дата
-  }
-  sh.appendRow([
+  tkHitsSheet_(SpreadsheetApp.getActive()).appendRow([
     new Date(),
     ev === 'view' ? 'открыл страницу' : 'нажал «Билеты»',
     clean(p.src, 40) || 'без метки',
@@ -149,6 +141,18 @@ function tkHit_(p) {
     clean(p.dev, 12),
   ]);
   return ContentService.createTextOutput('ok');
+}
+
+/** Лист «Переходы». Создаётся при настройке: новый лист посреди чужого запроса может надолго его подвесить. */
+function tkHitsSheet_(ss) {
+  let sh = ss.getSheetByName(TK.SHEET_HITS);
+  if (!sh) {
+    sh = ss.insertSheet(TK.SHEET_HITS);
+    sh.getRange(1, 1, 1, TK.HITS_HEADERS.length).setValues([TK.HITS_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange('C:I').setNumberFormat('@'); // «19.12 16:00» — текст, а не дата
+  }
+  return sh;
 }
 
 /**
@@ -260,6 +264,7 @@ function tkEnsureSheets_(ss) {
       sh.setFrozenRows(1);
     }
   });
+  tkHitsSheet_(ss);
   // Коды билетов храним как текст, чтобы таблица их не переделывала
   ss.getSheetByName(TK.SHEET_TICKETS).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(TK.SHEET_TEAM).getRange('A:A').setNumberFormat('@');

@@ -82,7 +82,11 @@
     if (!tg) return;
     if (id === 'form') tg.BackButton.show(); else { tg.BackButton.hide(); tg.MainButton.hide(); }
   }
-  function fatal(text) { $('fatal').textContent = text; screen('fatal'); }
+  function fatal(text, again) {
+    $('fatal').innerHTML = '<p>' + esc(text) + '</p>' + (again ? '<button class="btn" type="button">Попробовать ещё раз</button>' : '');
+    if (again) $('fatal').querySelector('button').onclick = again;
+    screen('fatal');
+  }
   function err(id, text) {
     $(id).textContent = text || '';
     $(id).classList.toggle('hidden', !text);
@@ -91,10 +95,27 @@
   function call(body) {
     body.v = 2;
     if (initData) body.initData = initData;
-    return fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json(); });
+    // Google изредка «подвешивает» запрос. Чтение повторяем сами; бронь и отмену — нет: они могли сохраниться
+    var read = ['public', 'init', 'view'].indexOf(body.action) >= 0;
+    var ask = function (ms) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer;
+      var late = new Promise(function (ok, no) {
+        timer = setTimeout(function () { var e = new Error('timeout'); e.late = true; no(e); if (ctl) ctl.abort(); }, ms);
+      });
+      var got = fetch(API, { method: 'POST', credentials: 'omit', signal: ctl ? ctl.signal : undefined, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+        .then(function (r) { return r.json(); });
+      return Promise.race([got, late]).then(function (r) { clearTimeout(timer); return r; }, function (e) { clearTimeout(timer); throw e; });
+    };
+    if (!read) return ask(WAIT.write);
+    return ask(WAIT.read).catch(function () { return ask(WAIT.again); });
   }
-  var NO_NET = 'Нет связи. Проверьте интернет и попробуйте ещё раз.';
+  var WAIT = { read: 12000, again: 25000, write: 60000 };
+  try { if (stand && window.__WAIT) WAIT = window.__WAIT; } catch (e) {}
+  function noNet(e) {
+    if (!e || !e.late) return 'Нет связи. Проверьте интернет и попробуйте ещё раз.';
+    return 'Сервер долго не отвечает. Проверьте ' + (tg ? 'чат с ботом' : 'почту') + ': если там нет сообщения, попробуйте ещё раз.';
+  }
 
   /** Подтверждение: окно Telegram, а на сайте — второе нажатие на ту же кнопку. */
   function sure(btn, text, again, go) {
@@ -147,7 +168,7 @@
       if (first && target && target.open && target.free > 0) return choose(target);
       renderList();
       if (wantMine && state.mine.length) $('mine').scrollIntoView();
-    }).catch(function () { fatal('Не удалось загрузить афишу. Проверьте интернет и обновите страницу.'); });
+    }).catch(function () { fatal('Не удалось загрузить афишу. Проверьте интернет и попробуйте ещё раз.', load); });
   }
 
   function mineHtml(b) {
@@ -334,7 +355,7 @@
         busy(false);
         if (!r.ok) { seatsLeft(r); update(); return err('fErr', r.message || 'Не получилось забронировать.'); }
         finish(r);
-      }).catch(function () { busy(false); err('fErr', NO_NET); });
+      }).catch(function (e) { busy(false); err('fErr', noNet(e)); });
     };
     if (tg.requestWriteAccess && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9')) tg.requestWriteAccess(go);
     else go(true);
@@ -352,7 +373,7 @@
       codeUpdate();
       screen('codeBox');
       $('code').focus();
-    }).catch(function () { busy(false); err(errId, NO_NET); });
+    }).catch(function (e) { busy(false); err(errId, noNet(e)); });
   }
 
   function codeUpdate() {
@@ -372,7 +393,7 @@
       busy(false);
       if (!r.ok) { seatsLeft(r); return err('cErr', r.message || 'Не получилось забронировать.'); }
       finish(r);
-    }).catch(function () { busy(false); err('cErr', NO_NET); });
+    }).catch(function (e) { busy(false); err('cErr', noNet(e)); });
   }
 
   /* ---------- готово ---------- */
@@ -402,7 +423,7 @@
     call({ action: 'view', key: key }).then(function (r) {
       if (!r.ok) return fatal(r.message || 'Бронь не найдена.');
       renderMy(r, key);
-    }).catch(function () { fatal('Не удалось загрузить бронь. Проверьте интернет и обновите страницу.'); });
+    }).catch(function () { fatal('Не удалось загрузить бронь. Проверьте интернет и попробуйте ещё раз.', function () { loadMy(key); }); });
   }
 
   function renderMy(r, key) {
@@ -437,7 +458,7 @@
         call({ action: 'view_cancel', key: key }).then(function (x) {
           if (!x.ok) { btn.disabled = false; return err('mErr', x.message || 'Не получилось отменить.'); }
           loadMy(key);
-        }).catch(function () { btn.disabled = false; err('mErr', NO_NET); });
+        }).catch(function (e) { btn.disabled = false; err('mErr', noNet(e)); });
       });
     };
   }
@@ -461,7 +482,7 @@
         call({ action: 'cancel', id: t.getAttribute('data-cancel') }).then(function (r) {
           if (!r.ok) return fail(r.message || 'Не получилось отменить.');
           load();
-        }).catch(function () { fail(NO_NET); });
+        }).catch(function (e) { fail(noNet(e)); });
       });
     }
   });
@@ -479,6 +500,6 @@
 
   var my = q.get('my');
   if (my && !tg) return loadMy(my);
-  hit('view');
-  load();
+  // счётчик — после афиши: два запроса сразу заметно тормозят таблицу
+  load().then(function () { hit('view'); });
 })();

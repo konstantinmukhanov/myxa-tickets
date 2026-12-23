@@ -48,12 +48,14 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   const root = path.join(__dirname, '..');
   const apiCalls = [];
+  let hang = 0;
   const mk = async (viewport) => {
     const ctx = await browser.newContext({ viewport: viewport || { width: 390, height: 844 }, deviceScaleFactor: 2 });
     await ctx.route('**/*', (r) => {
       const u = new URL(r.request().url());
       if (u.host === 'script.google.com') {
         apiCalls.push(u.href);
+        if (hang > 0 && u.searchParams.get('tk') === 'rb') { hang--; return; } // запрос «повис»: ответа не будет
         const out = tkDoPost({ parameter: { tk: u.searchParams.get('tk') }, postData: { contents: r.request().postData() } });
         return r.fulfill({ contentType: 'application/json', body: out ? out.content : 'ok', headers: { 'Access-Control-Allow-Origin': '*' } });
       }
@@ -160,6 +162,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   await p.goto('https://pages.test/studio/?src=meta');
   await p.waitForSelector('#list:not(.hidden)');
   check((await p.getAttribute('[data-book="B-2101-16"]', 'href')) === 'https://t.me/myxa_reminder_bot/afisha?startapp=B-2101-16', 'email выключен — сразу Telegram');
+  await p.waitForTimeout(300);
   const hits = () => S.sheets['Переходы'].rows.slice(1).filter((r) => r && r[0]);
   check(hits().some((r) => r[1] === 'открыл страницу' && r[2] === 'meta' && r[3] === 'afisha'), 'счётчик');
 
@@ -236,6 +239,16 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
     check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'ширина ' + w);
     await shot(p, 's8-' + w);
   }
+  // запрос повис: страница сама повторяет, а если не вышло — предлагает попробовать ещё раз
+  await p.addInitScript(() => { window.__WAIT = { read: 300, again: 300, write: 300 }; });
+  hang = 1;
+  await p.reload();
+  await p.waitForSelector('#list:not(.hidden)');
+  hang = 2;
+  await p.reload();
+  await p.waitForSelector('#fatal:not(.hidden) button');
+  await p.click('#fatal button');
+  await p.waitForSelector('#list:not(.hidden)');
   fs.writeFileSync(path.join(shots, 'letter.html'), '<meta charset="utf-8">' + S.mails.map((m) => '<h3>' + m.subject + '</h3>' + m.htmlBody).join(''));
   const lp = await site.newPage();
   await lp.goto('file://' + path.join(shots, 'letter.html')).catch(() => {});
