@@ -1,41 +1,58 @@
 /**
- * Бронь.gs — бронь билетов на показы в студии MYXA (Нови-Сад) через мини-приложение «afisha» бота-напоминалки.
+ * Бронь.gs — афиша и бронь билетов Studio MYXA: мини-приложение «afisha» бота-напоминалки и страница на сайте.
  *
  * Живёт в том же проекте Apps Script, что «Бот.gs» и «Билеты.gs». Все имена начинаются с rb / RB_.
- * Зритель бронирует в мини-приложении, платит наличными при встрече с Анастасией (её контакт — в RB.CONTACTS);
- * выкуп отмечают администраторы в служебном боте билетов, и бот-напоминалка присылает зрителю билеты с QR.
  *
- * Запросы мини-приложения и страницы студии приходят на WEBAPP_URL?tk=rb → tkDoPost → rbApi_.
- * Сообщения зрителям уходят от бота-напоминалки (свойство BOT_TOKEN), команде — от служебного бота (TK_BOT_TOKEN).
- * Показы для брони — строки листа «Показы» с «да» в колонке «Бронь».
+ * Тип показа — колонка «Бронь» листа «Показы»:
+ *   «да» / «выкуп» — бронь с выкупом наличными у Анастасии; выкуп отмечают в служебном боте, потом зрителю уходят билеты с QR;
+ *   «донат»        — запись бесплатная, билет с QR (один на компанию) уходит сразу;
+ *   «ссылка»       — только кнопка «Купить онлайн» (колонка «Ссылка на продажу»).
+ * Канал зрителя: Telegram (пишет бот-напоминалка, свойство BOT_TOKEN) или email (письма отправляет «Почтальон.gs»
+ * из почты студии: свойства MAIL_URL и MAIL_KEY; выключить — RB_EMAIL = нет).
+ * Команде пишет служебный бот (TK_BOT_TOKEN). Телефон для выкупа без Telegram — свойство RB_PHONE.
  *
- * Настройка: запустить rbSetup (лист «Брони», таймер rbTick, адрес мини-приложения для BotFather).
+ * Запросы страниц приходят на WEBAPP_URL?tk=rb → tkDoPost → rbApi_. Страница второй версии передаёт v: 2;
+ * старая (без v) видит только показы с выкупом и продолжает работать.
+ *
+ * Настройка: запустить rbSetup (листы «Брони» и «Спектакли», таймер rbTick, кнопка «Афиша» у бота).
  */
 
 const RB = {
   SHEET: 'Брони',
   HEADERS: ['ID', 'Создана', 'Показ', 'Имя', 'Ник', 'chat_id', 'На 1', 'На 2', 'На 3', 'На 4', 'Мест', 'Сумма, дин.', 'Статус',
-    'Оплатить до', 'Напомнили о сроке', 'Напомнили накануне', 'Закрыл', 'Закрыта', 'Коды билетов', 'Источник', 'Сообщения команде', 'Подарок'],
-  STATUS: { WAIT: 'ждёт оплаты', PAID: 'выкуплена', EXPIRED: 'истекла', CANCELLED: 'отменена' },
-  CLOSE_BEFORE_H: 24,       // бронирование закрывается за 24 часа до начала
+    'Оплатить до', 'Напомнили о сроке', 'Напомнили накануне', 'Закрыл', 'Закрыта', 'Коды билетов', 'Источник', 'Сообщения команде', 'Подарок',
+    'Тип', 'Канал', 'Email', 'Телефон или ник', 'Ключ ссылки'],
+  SHEET_PLAYS: 'Спектакли',
+  PLAYS_HEADERS: ['Спектакль', 'Картинка', 'Описание', 'Длительность', 'Возраст'],
+  STATUS: { WAIT: 'ждёт оплаты', PAID: 'выкуплена', EXPIRED: 'истекла', CANCELLED: 'отменена', GOING: 'записан' }, // GOING — запись за донат, билет уже выдан
+  CLOSE_BEFORE_H: 24,       // бронь с выкупом закрывается за 24 часа до начала…
+  CLOSE_DONATE_H: 2,        // …запись за донат — за 2 часа; у показа можно задать своё в колонке «Закрыть бронь за, ч»
   HOLD_H: 24,               // на выкуп — сутки…
   PAY_BEFORE_START_H: 2,    // …но не позже чем за 2 часа до начала
   REMIND_BEFORE_DEADLINE_H: 3,
   REMIND_BEFORE_START_H: 24, // напоминание о спектакле — за сутки до начала, как у записей через формы
   MAX_SEATS: 6,
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
-  APP_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/book/',
+  SITE_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/', // на тестовом стенде — свойство RB_SITE_URL
   APP_SHORT_NAME: 'afisha',
   CONTACTS: [['Написать Анастасии', 'mukhanova_illustrator']], // кому зритель пишет о выкупе
   HOWTO: 'на домофоне MUKHANOV, поднимайтесь на последний этаж',
   MAP_QUERY: 'Maksima Gorkog 53, Novi Sad',
   ID_LEN: 6,
+  // почта
+  CODE_MINUTES: 15,         // сколько действует код из письма
+  CODE_TRIES: 5,
+  CODES_PER_HOUR: 3,        // кодов на один адрес
+  CODES_PER_DAY: 40,        // кодов на весь сайт
+  MAIL_RESERVE: 30,         // столько писем бережём для билетов и напоминаний
+  FORGET_DAYS: 30,          // через столько дней после показа стираем email и телефон
 };
 
 // колонки листа «Брони» (с нуля)
 const RB_B = {
   id: 0, created: 1, show: 2, name: 3, nick: 4, chat: 5, n1: 6, n2: 7, n3: 8, n4: 9, seats: 10, sum: 11, status: 12,
   deadline: 13, remDeadline: 14, remDay: 15, closedBy: 16, closedAt: 17, codes: 18, src: 19, staffMsgs: 20, gift: 21,
+  kind: 22, channel: 23, email: 24, contact: 25, key: 26,
 };
 
 // билет на k человек → тип в листе «Билеты» и цена из «Показов»
@@ -67,8 +84,11 @@ function rbSetup() {
   props.setProperty('RB_BOT_USERNAME', me.result.username);
 
   const ss = SpreadsheetApp.getActive();
-  tkEnsureSheets_(ss); // в «Показах» появятся колонки «На двоих», «Бронь», «Макет Telegram»
+  tkEnsureSheets_(ss); // в «Показах» появятся недостающие колонки справа
   rbSheet_().getRange(1, 1, 1, RB.HEADERS.length).setValues([RB.HEADERS]).setFontWeight('bold'); // и новые колонки справа
+  const bsh = rbSheet_();
+  bsh.getRange(2, RB_B.kind + 1, Math.max(1, bsh.getMaxRows() - 1), 5).setNumberFormat('@'); // адреса, телефоны и ники — текст
+  rbEnsurePlays_(ss);
 
   ScriptApp.getProjectTriggers()
     .filter(function (t) { return t.getHandlerFunction() === 'rbTick'; })
@@ -76,34 +96,106 @@ function rbSetup() {
   ScriptApp.newTrigger('rbTick').timeBased().everyMinutes(10).create();
 
   const appUrl = rbAppUrl_();
+  // кнопка слева от поля ввода у всех, кто пишет боту; команды остаются в списке по «/»
+  const menu = rbTg_('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Афиша', web_app: { url: appUrl } } });
+  rbTg_('setMyCommands', { commands: [
+    { command: 'afisha', description: 'Афиша и билеты' },
+    { command: 'my', description: 'Мои билеты и записи' },
+    { command: 'stop', description: 'Не присылать напоминания' },
+  ] });
+  const mail = rbMailCfg_() ? rbMailPost_({ action: 'quota' }) : null;
+  if (mail && mail.ok) rbMailLeft_(mail.left);
   const link = 'https://t.me/' + me.result.username + '/' + RB.APP_SHORT_NAME;
   console.log(
-    'Готово ✅ Бронь подключена к боту @' + me.result.username + '.\n\n' +
-    'В @BotFather: /newapp → выбрать @' + me.result.username + ' → название «Афиша Studio MYXA» → описание → картинка 640×360 → GIF пропустить (/empty) →\n' +
+    'Готово ✅ Афиша подключена к боту @' + me.result.username + '.\n' +
+    'Кнопка «Афиша» у бота: ' + (menu.ok ? 'поставлена' : 'не поставлена — ' + (menu.description || '')) + '\n' +
+    'Бронь через email: ' + (!mail ? 'выключена (нет MAIL_URL и MAIL_KEY или RB_EMAIL = нет)'
+      : mail.ok ? 'включена, писем на сегодня осталось ' + mail.left : 'почтальон не отвечает — ' + (mail.error || '')) + '\n' +
+    'Телефон для выкупа (RB_PHONE): ' + (props.getProperty('RB_PHONE') || 'не задан — в письмах будет ссылка на Telegram Анастасии') + '\n\n' +
+    'Если мини-приложения ещё нет: @BotFather → /newapp → @' + me.result.username + ' → название «Афиша Studio MYXA» → описание → картинка 640×360 → GIF пропустить (/empty) →\n' +
     'адрес мини-приложения (Web App URL):\n' + appUrl + '\n' +
     'короткое имя: ' + RB.APP_SHORT_NAME + '\n\n' +
     'Ссылка на афишу для Telegram: ' + link + '\n' +
-    'Страница для рекламы: https://konstantinmukhanov.github.io/myxa-tickets/studio/?src=meta'
+    'Афиша на сайте: ' + rbSiteUrl_('')
   );
   return appUrl;
+}
+
+/** Лист «Спектакли»: по строке на название. Заполняется вручную; известные спектакли подставляются при создании листа. */
+function rbEnsurePlays_(ss) {
+  let sh = ss.getSheetByName(RB.SHEET_PLAYS);
+  if (sh) return sh;
+  sh = ss.insertSheet(RB.SHEET_PLAYS);
+  sh.getRange(1, 1, 1, RB.PLAYS_HEADERS.length).setValues([RB.PLAYS_HEADERS]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  const known = {
+    'Финдус и Рождество': ['studio/findus.jpg', 'Спектакль на русском языке по книгам Свена Нурдквиста: как Петсон и Финдус готовились к Рождеству.', '40–45 минут', '4–8 лет'],
+    'Почтальон для Клауса': ['bilety/klaus.jpg', 'Спектакль на русском языке по мультфильму «Клаус».', 'около часа', '7–12 лет'],
+  };
+  const titles = [];
+  tkShows_().forEach(function (s) { if (titles.indexOf(s.title) < 0) titles.push(s.title); });
+  titles.forEach(function (t) { sh.appendRow([t].concat(known[t] || ['', '', '', ''])); });
+  return sh;
+}
+
+/** { 'Финдус и Рождество': { img, about, dur, age } } — нет листа или строки, значит, показываем без описания. */
+function rbPlays_() {
+  const out = {};
+  const sh = SpreadsheetApp.getActive().getSheetByName(RB.SHEET_PLAYS);
+  const n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return out;
+  sh.getRange(2, 1, n, RB.PLAYS_HEADERS.length).getDisplayValues().forEach(function (r) {
+    const title = String(r[0]).trim();
+    if (title) out[title] = { img: rbImageUrl_(r[1]), about: String(r[2]).trim(), dur: String(r[3]).trim(), age: String(r[4]).trim() };
+  });
+  return out;
+}
+
+/** Картинка спектакля: адрес https, ссылка на файл Диска (открытый по ссылке) или имя файла на сайте. */
+function rbImageUrl_(v) {
+  const t = String(v || '').trim();
+  if (!t) return '';
+  const drive = t.match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})/);
+  if (drive) return 'https://drive.google.com/thumbnail?id=' + drive[1] + '&sz=w1200';
+  if (/^https:\/\//i.test(t)) return t;
+  return /^[\w./-]+$/.test(t) && t.indexOf('..') < 0 ? rbBase_() + t.replace(/^\//, '') : '';
+}
+
+/** Адрес сайта со слэшем на конце. На тестовом стенде задаётся свойством RB_SITE_URL. */
+function rbBase_() {
+  const own = String(PropertiesService.getScriptProperties().getProperty('RB_SITE_URL') || '').trim();
+  return (own || RB.SITE_URL).replace(/\/*$/, '/');
 }
 
 /** Адрес мини-приложения с адресом API (для BotFather и кнопок в сообщениях). */
 function rbAppUrl_(view) {
   const webapp = String(PropertiesService.getScriptProperties().getProperty('WEBAPP_URL') || '').trim();
-  return RB.APP_URL + '?api=' + encodeURIComponent(webapp + '?tk=rb') + (view ? '&view=' + encodeURIComponent(view) : '');
+  return rbBase_() + 'book/?api=' + encodeURIComponent(webapp + '?tk=rb') + (view ? '&view=' + encodeURIComponent(view) : '');
+}
+
+/** Афиша на сайте. query — например «my=КЛЮЧ». На стенде страница узнаёт свой сервер из параметра api. */
+function rbSiteUrl_(query) {
+  const props = PropertiesService.getScriptProperties();
+  const parts = [];
+  if (props.getProperty('RB_SITE_URL')) parts.push('api=' + encodeURIComponent(String(props.getProperty('WEBAPP_URL') || '').trim() + '?tk=rb'));
+  if (query) parts.push(query);
+  return rbBase_() + 'afisha/' + (parts.length ? '?' + parts.join('&') : '');
 }
 
 function rbSheet_() {
   const ss = SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(RB.SHEET);
-  if (!sh) {
-    sh = ss.insertSheet(RB.SHEET);
+  const fresh = !sh;
+  if (fresh) sh = ss.insertSheet(RB.SHEET);
+  // у нового листа 26 колонок, а в «Бронях» версии 2 их 27
+  if (sh.getMaxColumns() < RB.HEADERS.length) sh.insertColumnsAfter(sh.getMaxColumns(), RB.HEADERS.length - sh.getMaxColumns());
+  if (fresh) {
     sh.getRange(1, 1, 1, RB.HEADERS.length).setValues([RB.HEADERS]).setFontWeight('bold');
     sh.setFrozenRows(1);
     sh.getRange('A:A').setNumberFormat('@');
     sh.getRange('C:F').setNumberFormat('@');
     sh.getRange('S:U').setNumberFormat('@');
+    sh.getRange(2, RB_B.kind + 1, Math.max(1, sh.getMaxRows() - 1), 5).setNumberFormat('@');
   }
   return sh;
 }
@@ -128,8 +220,11 @@ function rbDayBeforeAt_(start) {
   return new Date(start.getTime() - RB.REMIND_BEFORE_START_H * 3600e3);
 }
 
-function rbBookingClosesAt_(start) {
-  return new Date(start.getTime() - RB.CLOSE_BEFORE_H * 3600e3);
+/** Когда закрывается бронь на показ. С выкупом — не позже чем за 3 часа: иначе на выкуп не останется времени. */
+function rbBookingClosesAt_(show, start) {
+  let h = show.kind === 'donate' ? RB.CLOSE_DONATE_H : RB.CLOSE_BEFORE_H;
+  if (show.closeH !== null && show.closeH !== undefined) h = show.kind === 'donate' ? show.closeH : Math.max(show.closeH, RB.PAY_BEFORE_START_H + 1);
+  return new Date(start.getTime() - h * 3600e3);
 }
 
 function rbDeadline_(createdMs, start) {
@@ -186,6 +281,16 @@ function rbListText_(n) {
   return parts.join(', ');
 }
 
+/** Билеты брони словами. За донат — один билет на всю компанию. */
+function rbList_(b) {
+  return b.kind === 'donate' ? '1 билет ' + rbForWhom_(b.seats) : rbListText_(b.n);
+}
+
+/** Сумма брони словами (без разметки). */
+function rbMoney_(b) {
+  return b.kind === 'donate' ? 'вход за донат' : b.gift ? '🎁 подарок' : tkMoney_(b.sum) + ' дин.';
+}
+
 function rbPrice_(show, k) {
   return show[RB_KINDS[k].price] || 0;
 }
@@ -218,6 +323,11 @@ function rbBookings_() {
       codes: String(r[RB_B.codes] || '').split(/[\s,]+/).filter(Boolean),
       staffMsgs: msgs,
       gift: String(r[RB_B.gift] || '').trim() === 'да', // подарена: места заняты, денег нет
+      kind: String(r[RB_B.kind]) === 'донат' ? 'donate' : 'buy',
+      channel: String(r[RB_B.channel]) === 'email' ? 'email' : 'tg', // пусто — бронь из первой версии, она всегда в Telegram
+      email: String(r[RB_B.email] || ''),
+      contact: String(r[RB_B.contact] || ''),
+      key: String(r[RB_B.key] || ''),
     };
   }).filter(function (b) { return b.id; });
 }
@@ -229,6 +339,17 @@ function rbBooking_(id) {
 function rbSet_(b, field, value) {
   rbSheet_().getRange(b.row, RB_B[field] + 1).setValue(value);
   b[field] = value;
+}
+
+/** Действующая бронь: ждёт выкупа, выкуплена или запись за донат. */
+function rbIsLive_(b) {
+  return b.status === RB.STATUS.WAIT || b.status === RB.STATUS.PAID || b.status === RB.STATUS.GOING;
+}
+
+function rbCacheClear_() {
+  const c = CacheService.getScriptCache();
+  c.remove('rb_public');
+  c.remove('rb_public2');
 }
 
 /** Места в бронях «ждёт оплаты» по показам: { 'F-2812-16': 5, … } */
@@ -246,30 +367,38 @@ function rbFree_(show, held) {
   return Math.max(0, show.cap - st.soldPersons - st.giftPersons - (held[show.code.toUpperCase()] || 0));
 }
 
-/** Показы для брони, которые ещё не начались, по порядку. */
-function rbShows_() {
+/** Показы для брони, которые ещё не начались, по порядку. withLinks — вместе с теми, что продаются только по ссылке. */
+function rbShows_(withLinks) {
   const now = rbNowMs_();
   return tkShows_()
-    .filter(function (s) { return s.book && !s.closed; })
+    .filter(function (s) { return (s.book || (withLinks && s.kind === 'link' && s.link)) && !s.closed; })
     .map(function (s) { return { show: s, start: rbStart_(s) }; })
     .filter(function (x) { return x.start && x.start.getTime() > now; })
     .sort(function (a, b) { return a.start - b.start; });
 }
 
-function rbShowJson_(x, held) {
-  const s = x.show;
-  const free = rbFree_(s, held);
-  const prices = {};
-  [1, 2, 3, 4].forEach(function (k) { if (rbPrice_(s, k) > 0) prices[k] = rbPrice_(s, k); });
-  return {
-    code: s.code, title: s.title, time: s.time, day: rbDay_(x.start), weekday: rbWeekdayFull_(x.start),
-    date: tkShortDate_(s.date), age: s.age, venue: s.venue, addr: s.addr,
-    cap: s.cap, free: free, open: rbNowMs_() < rbBookingClosesAt_(x.start).getTime(),
-    closesAt: rbWhen_(rbBookingClosesAt_(x.start)), prices: prices, maxSeats: RB.MAX_SEATS,
-  };
+/** Показы для страницы: первая версия знает только бронь с выкупом. */
+function rbShowsFor_(v2) {
+  return rbShows_(v2).filter(function (x) { return v2 || x.show.kind === 'buy'; });
 }
 
-/* ===================== API для мини-приложения и страницы ===================== */
+function rbShowJson_(x, held, v2) {
+  const s = x.show;
+  const own = s.book;
+  const free = own ? rbFree_(s, held) : 0;
+  const prices = {};
+  if (s.kind === 'buy') [1, 2, 3, 4].forEach(function (k) { if (rbPrice_(s, k) > 0) prices[k] = rbPrice_(s, k); });
+  const out = {
+    code: s.code, title: s.title, time: s.time, day: rbDay_(x.start), weekday: rbWeekdayFull_(x.start),
+    date: tkShortDate_(s.date), age: s.age, venue: s.venue, addr: s.addr,
+    cap: s.cap, free: free, open: own && rbNowMs_() < rbBookingClosesAt_(s, x.start).getTime(),
+    closesAt: rbWhen_(rbBookingClosesAt_(s, x.start)), prices: prices, maxSeats: RB.MAX_SEATS,
+  };
+  if (v2) { out.kind = s.kind; out.link = s.link; }
+  return out;
+}
+
+/* ===================== API для мини-приложения и сайта ===================== */
 
 function rbApi_(e) {
   let req;
@@ -278,17 +407,31 @@ function rbApi_(e) {
   } catch (err) {
     return tkJson_({ ok: false, error: 'bad_request' });
   }
+  const v2 = Number(req.v) >= 2;
   try {
-    if (req.action === 'public') return tkJson_(rbPublic_());
+    // сайт: без Telegram
+    switch (req.action) {
+      case 'public':
+        return tkJson_(rbPublic_(v2));
+      case 'mail_code':
+        return tkJson_(rbMailCode_(req));
+      case 'mail_book':
+        return tkJson_(rbMailBook_(req));
+      case 'view':
+        return tkJson_(rbView_(String(req.key || '')));
+      case 'view_cancel':
+        return tkJson_(rbViewCancel_(String(req.key || '')));
+      default:
+    }
     const user = tkVerifyInitData_(req.initData, 'BOT_TOKEN');
     if (!user) return tkJson_({ ok: false, error: 'auth', message: 'Откройте афишу в Telegram.' });
     switch (req.action) {
       case 'init':
-        return tkJson_(rbInit_(user));
+        return tkJson_(rbInit_(user, v2));
       case 'book':
         return tkJson_(rbBook_(user, req));
       case 'cancel':
-        return tkJson_(rbCancelByViewer_(user, String(req.id || '')));
+        return tkJson_(rbCancelByViewer_(String(user.id), String(req.id || '')));
       default:
         return tkJson_({ ok: false, error: 'unknown_action' });
     }
@@ -298,72 +441,120 @@ function rbApi_(e) {
   }
 }
 
-/** Для страницы студии: только показы и свободные места, без имён и броней. */
-function rbPublic_() {
+/** Для сайта: только показы и свободные места, без имён и броней. */
+function rbPublic_(v2) {
   const cache = CacheService.getScriptCache();
-  const hit = cache.get('rb_public');
-  if (hit) return JSON.parse(hit);
-  const held = rbHeld_(rbBookings_());
-  const out = {
-    ok: true,
-    bot: PropertiesService.getScriptProperties().getProperty('RB_BOT_USERNAME') || '',
-    app: RB.APP_SHORT_NAME,
-    shows: rbShows_().map(function (x) { return rbShowJson_(x, held); }),
-  };
-  cache.put('rb_public', JSON.stringify(out), 60);
+  const ck = v2 ? 'rb_public2' : 'rb_public';
+  const hit = cache.get(ck);
+  let out;
+  if (hit) {
+    out = JSON.parse(hit);
+  } else {
+    const held = rbHeld_(rbBookings_());
+    out = {
+      ok: true,
+      bot: PropertiesService.getScriptProperties().getProperty('RB_BOT_USERNAME') || '',
+      app: RB.APP_SHORT_NAME,
+      shows: rbShowsFor_(v2).map(function (x) { return rbShowJson_(x, held, v2); }),
+    };
+    if (v2) out.plays = rbPlays_();
+    cache.put(ck, JSON.stringify(out), 60);
+  }
+  if (v2) out.email = rbEmailOn_();
   return out;
 }
 
-function rbInit_(user) {
+function rbInit_(user, v2) {
   const all = rbBookings_();
   const held = rbHeld_(all);
-  const shows = rbShows_();
-  const byCode = {};
-  shows.forEach(function (x) { byCode[x.show.code.toUpperCase()] = x; });
-  const mine = all
-    .filter(function (b) { return b.chat === String(user.id) && (b.status === RB.STATUS.WAIT || b.status === RB.STATUS.PAID) && byCode[b.show.toUpperCase()]; })
-    .map(function (b) {
-      const x = byCode[b.show.toUpperCase()];
+  const mine = rbMine_(String(user.id), all)
+    .filter(function (x) { return v2 || (x.b.kind === 'buy' && !x.show.closed); })
+    .map(function (x) {
+      const b = x.b;
       return {
         id: b.id, show: b.show, title: x.show.title, when: rbWhen_(x.start), status: b.status, paid: b.status === RB.STATUS.PAID,
-        list: rbListText_(b.n), seats: b.seats, sum: b.sum, gift: b.gift, deadline: rbWhen_(b.deadline),
+        list: rbList_(b), seats: b.seats, sum: b.sum, gift: b.gift, kind: b.kind, going: b.status === RB.STATUS.GOING,
+        deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '',
       };
     });
-  return {
+  const out = {
     ok: true,
     me: { name: [user.first_name, user.last_name].filter(Boolean).join(' '), nick: user.username ? '@' + user.username : '' },
-    shows: shows.map(function (x) { return rbShowJson_(x, held); }),
+    shows: rbShowsFor_(v2).map(function (x) { return rbShowJson_(x, held, v2); }),
     mine: mine,
     contacts: RB.CONTACTS.map(function (c) { return { label: c[0], url: 'https://t.me/' + c[1] }; }),
   };
+  if (v2) out.plays = rbPlays_();
+  return out;
 }
 
 function rbClean_(v, n) {
   return String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n).replace(/^[=+\-@']+/, '').trim();
 }
 
-/** Создать бронь. Возвращает { ok, booking } или { ok: false, error, message }. */
+/** Бронь из мини-приложения Telegram. */
 function rbBook_(user, req) {
   const cache = CacheService.getScriptCache();
   const rk = 'rb_rl_' + user.id;
   const tries = Number(cache.get(rk) || 0);
   if (tries >= RB.RATE_PER_10MIN) return { ok: false, error: 'rate', message: 'Слишком много попыток. Подождите несколько минут.' };
   cache.put(rk, String(tries + 1), 600);
+  return rbCreate_({ channel: 'tg', chat: String(user.id), nick: user.username ? '@' + user.username : '' }, req);
+}
 
-  const name = rbClean_(req.name, 60);
-  if (!name) return { ok: false, error: 'name', message: 'Напишите, как к вам обращаться.' };
-  const n = {};
+/** Сколько и каких билетов просят. Возвращает { n, seats } или { message }. */
+function rbCount_(req, kind) {
+  const n = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const big = 'В одной брони — не больше ' + RB.MAX_SEATS + ' мест. Для большой компании напишите нам.';
+  if (kind === 'donate') {
+    const p = Math.floor(Number(req.seats) || 0);
+    if (p < 1) return { message: 'Укажите, сколько человек придёт.' };
+    return p > RB.MAX_SEATS ? { message: big } : { n: n, seats: p };
+  }
   let seats = 0;
   let count = 0;
   for (let k = 1; k <= 4; k++) {
     const v = Math.floor(Number((req.n || {})[k]) || 0);
-    if (v < 0 || v > RB.MAX_SEATS) return { ok: false, error: 'count', message: 'Проверьте количество билетов.' };
+    if (v < 0 || v > RB.MAX_SEATS) return { message: 'Проверьте количество билетов.' };
     n[k] = v;
     seats += v * k;
     count += v;
   }
-  if (!count) return { ok: false, error: 'count', message: 'Выберите хотя бы один билет.' };
-  if (seats > RB.MAX_SEATS) return { ok: false, error: 'count', message: 'В одной брони — не больше ' + RB.MAX_SEATS + ' мест. Для большой компании напишите нам.' };
+  if (!count) return { message: 'Выберите хотя бы один билет.' };
+  return seats > RB.MAX_SEATS ? { message: big } : { n: n, seats: seats };
+}
+
+/** Можно ли сейчас бронировать на показ. Возвращает { show, start } или { error, message }. */
+function rbOpenShow_(code) {
+  const show = tkShow_(code);
+  const start = show && show.book && !show.closed ? rbStart_(show) : null;
+  if (!start) return { error: 'show', message: 'Показ не найден.' };
+  if (rbNowMs_() >= rbBookingClosesAt_(show, start).getTime()) {
+    return {
+      error: 'closed',
+      message: show.kind === 'donate' ? 'Запись на этот показ закрыта.'
+        : 'Бронирование на этот показ закрыто. Билеты можно купить на входе, если останутся места.',
+    };
+  }
+  return { show: show, start: start };
+}
+
+function rbNoSeats_(free) {
+  return { ok: false, error: 'seats', free: free, message: free ? 'Осталось только ' + rbSeatsWord_(free) + '.' : 'Свободных мест нет.' };
+}
+
+/** Та же ли это бронь того же зрителя (по чату или по адресу). */
+function rbSameViewer_(b, who) {
+  return who.channel === 'email' ? b.channel === 'email' && b.email === who.email : b.channel === 'tg' && b.chat === who.chat;
+}
+
+/**
+ * Создать бронь или запись за донат. who: { channel, chat, nick, email, contact }.
+ * Возвращает { ok, booking } или { ok: false, error, message }.
+ */
+function rbCreate_(who, req) {
+  const name = rbClean_(req.name, 60);
+  if (!name) return { ok: false, error: 'name', message: 'Напишите, как к вам обращаться.' };
 
   const lock = tkLock_();
   if (!lock.tryLock(20000)) return { ok: false, error: 'busy', message: 'Много запросов одновременно. Попробуйте ещё раз.' };
@@ -371,78 +562,158 @@ function rbBook_(user, req) {
   let show;
   let start;
   try {
-    show = tkShow_(req.show);
-    start = show && show.book && !show.closed ? rbStart_(show) : null;
-    if (!start) return { ok: false, error: 'show', message: 'Показ не найден.' };
+    const open = rbOpenShow_(req.show);
+    if (open.error) return { ok: false, error: open.error, message: open.message };
+    show = open.show;
+    start = open.start;
+    const donate = show.kind === 'donate';
+    const c = rbCount_(req, show.kind);
+    if (c.message) return { ok: false, error: 'count', message: c.message };
     const now = rbNowMs_();
-    if (now >= rbBookingClosesAt_(start).getTime()) {
-      return { ok: false, error: 'closed', message: 'Бронирование на этот показ закрыто. Билеты можно купить на входе, если останутся места.' };
-    }
     let sum = 0;
-    for (let k = 1; k <= 4; k++) {
-      if (!n[k]) continue;
-      const price = rbPrice_(show, k);
-      if (!price) return { ok: false, error: 'count', message: 'Такого билета на этот показ нет.' };
-      sum += price * n[k];
+    if (!donate) {
+      for (let k = 1; k <= 4; k++) {
+        if (!c.n[k]) continue;
+        const price = rbPrice_(show, k);
+        if (!price) return { ok: false, error: 'count', message: 'Такого билета на этот показ нет.' };
+        sum += price * c.n[k];
+      }
     }
     const all = rbBookings_();
-    const dup = all.filter(function (x) {
-      return x.chat === String(user.id) && x.show.toUpperCase() === show.code.toUpperCase() && x.status === RB.STATUS.WAIT;
-    })[0];
-    if (dup) return { ok: false, error: 'exists', message: 'У вас уже есть бронь на этот показ. Отмените её, если хотите изменить, или напишите нам.' };
-    const free = rbFree_(show, rbHeld_(all));
-    if (free < seats) {
-      return { ok: false, error: 'seats', free: free, message: free ? 'Осталось только ' + rbSeatsWord_(free) + '.' : 'Свободных мест нет.' };
+    const dup = all.some(function (x) {
+      return rbSameViewer_(x, who) && x.show.toUpperCase() === show.code.toUpperCase() && (x.status === RB.STATUS.WAIT || x.status === RB.STATUS.GOING);
+    });
+    if (dup) {
+      return {
+        ok: false, error: 'exists',
+        message: donate ? 'Вы уже записаны на этот показ. Чтобы изменить число мест, отмените запись и запишитесь заново.'
+          : 'У вас уже есть бронь на этот показ. Отмените её, если хотите изменить, или напишите нам.',
+      };
     }
+    const free = rbFree_(show, rbHeld_(all));
+    if (free < c.seats) return rbNoSeats_(free);
     const taken = {};
     all.forEach(function (x) { taken[x.id] = 1; });
     let id;
     do { id = 'R' + tkRandomCode_().slice(0, RB.ID_LEN - 1); } while (taken[id]);
-    const deadline = rbDeadline_(now, start);
-    const row = [id, new Date(now), show.code, name, user.username ? '@' + user.username : '', String(user.id), n[1], n[2], n[3], n[4], seats, sum,
-      RB.STATUS.WAIT, deadline, '', '', '', '', '', rbClean_(req.src, 40), '[]', ''];
+    const key = who.channel === 'email' ? tkRandomCode_() + tkRandomCode_() + tkRandomCode_() : '';
+    const row = [id, new Date(now), show.code, name, who.nick || '', who.chat || '', c.n[1], c.n[2], c.n[3], c.n[4], c.seats, sum,
+      donate ? RB.STATUS.GOING : RB.STATUS.WAIT, donate ? '' : rbDeadline_(now, start), '', '', '', '', '', rbClean_(req.src, 40), '[]', '',
+      donate ? 'донат' : 'выкуп', who.channel === 'email' ? 'email' : 'telegram', who.email || '', who.contact || '', key];
     const sh = rbSheet_();
     sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
     b = rbBooking_(id);
-    rbLog_('бронь', b, 'создана', seats + ' мест, ' + sum + ' дин.');
+    rbLog_('бронь', b, 'создана', c.seats + ' мест, ' + (donate ? 'донат' : sum + ' дин.') + (who.channel === 'email' ? ', email' : ''));
+    if (donate) {
+      rbSet_(b, 'codes', rbIssueTickets_(b, show, { id: '', name: 'афиша' }).join(' '));
+      b = rbBooking_(id);
+      // меньше суток до начала — адрес и правила уже в первом сообщении, отдельного напоминания не будет
+      if (now >= rbDayBeforeAt_(start).getTime()) rbSet_(b, 'remDay', 'да');
+    }
   } finally {
     lock.releaseLock();
   }
-  CacheService.getScriptCache().remove('rb_public');
+  rbCacheClear_();
 
-  // подтверждение зрителю; если бот не может писать — бронь не держим
-  const sent = rbTg_('sendMessage', {
-    chat_id: b.chat, text: rbTextBooked_(b, show, start), parse_mode: 'HTML', disable_web_page_preview: true,
-    reply_markup: rbViewerKeyboard_(true),
-  });
-  if (!sent.ok) {
-    const lock2 = tkLock_();
-    lock2.waitLock(20000);
-    try { rbClose_(b, RB.STATUS.CANCELLED, 'бот не смог написать'); } finally { lock2.releaseLock(); }
-    return { ok: false, error: 'write', message: 'Бот не может вам написать. Разрешите сообщения от бота и попробуйте ещё раз.' };
+  // подтверждение зрителю; если написать не получается — бронь не держим.
+  // Запись за донат через email подтверждается сразу письмом с билетом (rbSendTickets_).
+  if (!(b.channel === 'email' && b.kind === 'donate')) {
+    const sent = rbTell_(b, 'booked', b.kind === 'donate' ? rbTextGoing_(b, show, start) : rbTextBooked_(b, show, start), show, start);
+    if (!sent.ok) {
+      const lock2 = tkLock_();
+      lock2.waitLock(20000);
+      try { rbDrop_(b, b.channel === 'email' ? 'письмо не ушло' : 'бот не смог написать'); } finally { lock2.releaseLock(); }
+      return b.channel === 'email'
+        ? { ok: false, error: 'mail', message: 'Письмо не отправилось. Проверьте адрес или забронируйте через Telegram.' }
+        : { ok: false, error: 'write', message: 'Бот не может вам написать. Разрешите сообщения от бота и попробуйте ещё раз.' };
+    }
   }
   rbNotifyTeamNew_(b, show, start);
-  return { ok: true, booking: { id: b.id, list: rbListText_(b.n), seats: b.seats, sum: b.sum, deadline: rbWhen_(b.deadline), when: rbWhen_(start), title: show.title } };
+  if (b.kind === 'donate') tkEnqueue_({ kind: 'rbtickets', chatId: (rbAdmins_()[0] || {}).id || '', id: b.id, by: 'афиша' });
+  return {
+    ok: true,
+    booking: {
+      id: b.id, list: rbList_(b), seats: b.seats, sum: b.sum, kind: b.kind, deadline: b.kind === 'donate' ? '' : rbWhen_(b.deadline),
+      when: rbWhen_(start), title: show.title,
+    },
+    key: b.key || undefined,
+  };
 }
 
-function rbCancelByViewer_(user, id) {
+/**
+ * Снять бронь или запись и вернуть места (под блокировкой у вызывающего). Билет за донат аннулируется.
+ * Возвращает '' или причину, почему нельзя.
+ */
+function rbDrop_(b, by) {
+  if (b.status === RB.STATUS.GOING) {
+    const sh = tkSheet_(TK.SHEET_TICKETS);
+    const found = b.codes.map(tkFindTicket_).filter(Boolean);
+    if (found.some(function (t) { return t.status === TK.STATUS.IN; })) return 'По этому билету уже прошли на спектакль.';
+    found.forEach(function (t) { sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.VOID); });
+  }
+  rbClose_(b, RB.STATUS.CANCELLED, by);
+  return '';
+}
+
+/** Отмена самим зрителем: кнопка в мини-приложении, «Не приду» в боте, страница «Моя бронь». find — поиск его брони. */
+function rbCancelMine_(find) {
   const lock = tkLock_();
   if (!lock.tryLock(20000)) return { ok: false, error: 'busy', message: 'Попробуйте ещё раз.' };
   let b;
+  let show;
+  let start;
   try {
-    b = rbBooking_(id);
-    if (!b || b.chat !== String(user.id)) return { ok: false, error: 'not_found', message: 'Бронь не найдена.' };
-    if (b.status !== RB.STATUS.WAIT) return { ok: false, error: 'state', message: b.status === RB.STATUS.PAID ? 'Бронь уже выкуплена — по возврату напишите нам.' : 'Бронь уже не действует.' };
-    rbClose_(b, RB.STATUS.CANCELLED, 'зритель');
+    b = find();
+    if (!b) return { ok: false, error: 'not_found', message: 'Бронь не найдена.' };
+    if (b.status === RB.STATUS.PAID) return { ok: false, error: 'state', message: b.gift ? 'Это подарок — если не придёте, напишите нам.' : 'Бронь уже выкуплена — по возврату напишите нам.' };
+    if (b.status !== RB.STATUS.WAIT && b.status !== RB.STATUS.GOING) return { ok: false, error: 'state', message: 'Бронь уже не действует.' };
+    show = tkShow_(b.show);
+    start = show ? rbStart_(show) : null;
+    if (b.status === RB.STATUS.GOING && start && rbNowMs_() >= start.getTime()) return { ok: false, error: 'state', message: 'Спектакль уже начался.' };
+    const no = rbDrop_(b, 'зритель');
+    if (no) return { ok: false, error: 'state', message: no };
   } finally {
     lock.releaseLock();
   }
-  const show = tkShow_(b.show);
-  const start = show ? rbStart_(show) : null;
-  rbTg_('sendMessage', { chat_id: b.chat, text: rbTextCancelled_(b, show, start), parse_mode: 'HTML', reply_markup: rbViewerKeyboard_(false) });
+  rbTell_(b, 'cancelled', rbTextCancelled_(b, show, start), show, start);
   rbUpdateTeam_(b, show, start, '✖ Отменил зритель');
-  rbSendTeam_('✖ Зритель отменил бронь · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(b.name) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
+  rbSendTeam_('✖ Зритель отменил ' + (b.kind === 'donate' ? 'запись' : 'бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(b.name) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
   return { ok: true };
+}
+
+function rbCancelByViewer_(chat, id) {
+  return rbCancelMine_(function () {
+    const b = rbBooking_(id);
+    return b && b.channel === 'tg' && b.chat === chat ? b : null;
+  });
+}
+
+/**
+ * Кнопки зрителя под сообщениями бота-напоминалки: «Не приду» по записи за донат.
+ * Вызывается из onCallback в «Бот.gs» (данные начинаются с «rb|»).
+ */
+function rbViewerCallback_(q) {
+  const parts = String(q.data || '').split('|');
+  const chat = String(q.message.chat.id);
+  const mark = function (rows) {
+    return rbTg_('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: rows } });
+  };
+  const b = rbBooking_(parts[2]);
+  if (!b || b.channel !== 'tg' || b.chat !== chat || b.status !== RB.STATUS.GOING) {
+    mark([]);
+    return rbTg_('sendMessage', { chat_id: chat, text: 'Эта запись уже не действует.' });
+  }
+  if (parts[1] === 'no') return mark([[{ text: 'Да, не приду', callback_data: 'rb|noo|' + b.id }], [{ text: 'Нет, приду', callback_data: 'rb|stay|' + b.id }]]);
+  if (parts[1] === 'stay') return mark(rbGoingRows_(b));
+  if (parts[1] !== 'noo') return;
+  const r = rbCancelByViewer_(chat, b.id);
+  mark([]);
+  if (!r.ok) rbTg_('sendMessage', { chat_id: chat, text: r.message });
+}
+
+/** Ряды кнопок под билетом за донат. */
+function rbGoingRows_(b) {
+  return [[{ text: 'Не приду', callback_data: 'rb|no|' + b.id }]].concat(rbMapKeyboard_().inline_keyboard);
 }
 
 /** Закрыть бронь (под блокировкой у вызывающего). */
@@ -452,13 +723,13 @@ function rbClose_(b, status, by) {
   sh.getRange(b.row, RB_B.closedBy + 1, 1, 2).setValues([[by, new Date(rbNowMs_())]]);
   b.status = status;
   b.closedBy = by;
-  CacheService.getScriptCache().remove('rb_public');
+  rbCacheClear_();
   rbLog_('бронь', b, status, by);
 }
 
 function rbLog_(mode, b, result, details) {
   try {
-    tkSheet_(TK.SHEET_LOG).appendRow([new Date(), b.chat, b.name, mode, b.id, b.show, result, details || '']);
+    tkSheet_(TK.SHEET_LOG).appendRow([new Date(), b.chat || (b.channel === 'email' ? 'email' : ''), b.name, mode, b.id, b.show, result, details || '']);
   } catch (err) {}
 }
 
@@ -481,19 +752,23 @@ function rbLabel_(show, start) {
 }
 
 function rbTeamText_(b, show, start) {
-  return '🎫 <b>Бронь</b> · ' + tkEsc_(rbLabel_(show, start)) + '\n' +
-    tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram — написать ему нельзя, ждём, что напишет сам</i>') + '\n' +
-    rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + (b.gift ? '🎁 подарок' : tkMoney_(b.sum) + ' дин.') + '</b>\n' +
-    'Выкупить до ' + rbWhen_(b.deadline) + ' · <code>' + b.id + '</code>';
+  const donate = b.kind === 'donate';
+  let who = tkEsc_(b.name);
+  if (b.channel === 'email') who += ' · ✉️ ' + (b.email ? tkEsc_(b.email) : 'email') + (b.contact ? ' · ' + tkEsc_(b.contact) : '');
+  else who += b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram' + (donate ? '' : ' — написать ему нельзя, ждём, что напишет сам') + '</i>';
+  return (donate ? '💛 <b>Запись за донат</b>' : '🎫 <b>Бронь</b>') + ' · ' + tkEsc_(rbLabel_(show, start)) + '\n' + who + '\n' +
+    rbList_(b) + ' — ' + rbSeatsWord_(b.seats) + (donate ? '' : ', <b>' + rbMoney_(b) + '</b>') + '\n' +
+    (donate ? '' : 'Выкупить до ' + rbWhen_(b.deadline) + ' · ') + '<code>' + b.id + '</code>';
 }
 
 /**
- * Ряд с кнопкой «Написать зрителю» — только если у зрителя есть @ник.
+ * Ряд с кнопкой «Написать зрителю» — только если у зрителя есть @ник (в Telegram или указанный на сайте).
  * Ссылку по номеру аккаунта (tg://user?id=…) Telegram отклоняет, если у человека закрыта приватность, —
  * и вместе с ней отклоняет всё сообщение. Поэтому без ника кнопки нет.
  */
 function rbContactRows_(b) {
-  return b.nick ? [[{ text: 'Написать зрителю', url: 'https://t.me/' + b.nick.replace(/^@/, '') }]] : [];
+  const nick = b.nick || (/^@[A-Za-z0-9_]{4,32}$/.test(b.contact || '') ? b.contact : '');
+  return nick ? [[{ text: 'Написать зрителю', url: 'https://t.me/' + nick.replace(/^@/, '') }]] : [];
 }
 
 /** Кнопки действий под сообщением о брони: по её состоянию. */
@@ -504,6 +779,7 @@ function rbActionRows_(b) {
       [{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }],
     ];
   }
+  if (b.status === RB.STATUS.GOING) return [[{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }]];
   if (b.status === RB.STATUS.PAID && !b.gift) return [[{ text: '🎁 Это был подарок', callback_data: 'rb|p|' + b.id }]];
   return [];
 }
@@ -553,11 +829,11 @@ function rbStaffCallback_(q, member, parts, answer) {
   if (act === 'x') { // подтверждение отмены
     const b = rbBooking_(id);
     if (!b) return answer('Бронь не найдена');
-    if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже закрыта: ' + b.status);
+    if (b.status !== RB.STATUS.WAIT && b.status !== RB.STATUS.GOING) return answer('Бронь уже закрыта: ' + b.status);
     answer();
     return tkTg_('editMessageReplyMarkup', {
       chat_id: chatId, message_id: mid,
-      reply_markup: { inline_keyboard: [[{ text: 'Да, отменить бронь', callback_data: 'rb|xx|' + id }, { text: '← Назад', callback_data: 'rb|back|' + id }]] },
+      reply_markup: { inline_keyboard: [[{ text: b.kind === 'donate' ? 'Да, отменить запись' : 'Да, отменить бронь', callback_data: 'rb|xx|' + id }, { text: '← Назад', callback_data: 'rb|back|' + id }]] },
     });
   }
   if (act === 'g' || act === 'p') { // подтверждение подарка
@@ -593,12 +869,14 @@ function rbStaffCallback_(q, member, parts, answer) {
     b = rbBooking_(id);
     if (!b) return answer('Бронь не найдена');
     if (b.status === RB.STATUS.PAID) return answer((b.gift ? 'Уже подарена (' : 'Уже выкуплена (') + b.closedBy + ')');
-    if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже ' + (b.status === RB.STATUS.EXPIRED ? 'снята по сроку — продайте бумажный билет' : b.status));
+    if (b.status === RB.STATUS.GOING && act !== 'xx') return answer('Это запись за донат — билет уже отправлен');
+    if (b.status !== RB.STATUS.WAIT && b.status !== RB.STATUS.GOING) return answer('Бронь уже ' + (b.status === RB.STATUS.EXPIRED ? 'снята по сроку — продайте бумажный билет' : b.status));
     show = tkShow_(b.show);
     if (!show) return answer('Показ ' + b.show + ' не найден в «Показах»');
     if (show.closed && act !== 'xx') return answer('Продажи на этот показ закрыты');
     if (act === 'xx') {
-      rbClose_(b, RB.STATUS.CANCELLED, member.name);
+      const no = rbDrop_(b, member.name);
+      if (no) return answer(no);
     } else {
       codes = rbIssueTickets_(b, show, member, gift);
       if (gift) { rbSheet_().getRange(b.row, RB_B.gift + 1).setValue('да'); b.gift = true; }
@@ -611,8 +889,8 @@ function rbStaffCallback_(q, member, parts, answer) {
   const start = rbStart_(show);
   const stamp = member.name + ', ' + Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'dd.MM HH:mm');
   if (act === 'xx') {
-    answer('Бронь отменена');
-    rbTg_('sendMessage', { chat_id: b.chat, text: rbTextCancelled_(b, show, start), parse_mode: 'HTML', reply_markup: rbViewerKeyboard_(false) });
+    answer(b.kind === 'donate' ? 'Запись отменена' : 'Бронь отменена');
+    rbTell_(b, 'cancelled', rbTextCancelled_(b, show, start), show, start);
     rbUpdateTeam_(b, show, start, '✖ Отменена — ' + stamp);
     return;
   }
@@ -654,7 +932,7 @@ function rbMarkGift_(id, member, answer) {
   rbUpdateTeam_(b, show, rbStart_(show), '🎁 Подарок, денег нет — ' + member.name + ', ' + Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'dd.MM HH:mm'));
 }
 
-/** Создать билеты по брони — проданные или подаренные (под блокировкой). Возвращает коды. */
+/** Создать билеты по брони — проданные, подаренные или за донат (под блокировкой). Возвращает коды. */
 function rbIssueTickets_(b, show, member, gift) {
   const sh = tkSheet_(TK.SHEET_TICKETS);
   const last = sh.getLastRow();
@@ -662,17 +940,18 @@ function rbIssueTickets_(b, show, member, gift) {
   if (last >= 2) sh.getRange(2, 1, last - 1, 1).getValues().forEach(function (r) { taken[String(r[0])] = 1; });
   const now = new Date(rbNowMs_());
   const rows = [];
-  [1, 2, 3, 4].forEach(function (k) {
-    for (let i = 0; i < b.n[k]; i++) {
-      let c;
-      do { c = tkRandomCode_(); } while (taken[c]);
-      taken[c] = 1;
-      rows.push([c, show.code, RB_KINDS[k].label, rbPrice_(show, k), TK.STATUS.SOLD, b.id, now, now, member.name, '', '', gift ? 'да' : '']);
-    }
-  });
+  const add = function (label, price) {
+    let c;
+    do { c = tkRandomCode_(); } while (taken[c]);
+    taken[c] = 1;
+    rows.push([c, show.code, label, price, TK.STATUS.SOLD, b.id, now, now, member.name, '', '', gift ? 'да' : '']);
+  };
+  if (b.kind === 'donate') add(TK_DONATE + ' (на ' + b.seats + ')', 0); // один QR на всю компанию
+  else [1, 2, 3, 4].forEach(function (k) { for (let i = 0; i < b.n[k]; i++) add(RB_KINDS[k].label, rbPrice_(show, k)); });
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
   rows.forEach(function (r) {
-    tkLog_(member, 'бронь', r[0], show.code, gift ? 'подарен' : 'продан', (gift ? 'бесплатно' : r[3] + ' дин.') + ', бронь ' + b.id);
+    tkLog_(member, 'бронь', r[0], show.code, b.kind === 'donate' ? 'записан' : gift ? 'подарен' : 'продан',
+      (b.kind === 'donate' ? 'за донат' : gift ? 'бесплатно' : r[3] + ' дин.') + ', бронь ' + b.id);
   });
   return rows.map(function (r) { return r[0]; });
 }
@@ -682,17 +961,19 @@ function rbSummaryText_() {
   const all = rbBookings_();
   const held = rbHeld_(all);
   const shows = rbShows_();
-  if (!shows.length) return 'Ближайших показов с бронью нет. В листе «Показы» у показа должна стоять «да» в колонке «Бронь».';
-  return '<b>Брони на показы в студии</b>\n' + shows.map(function (x) {
+  if (!shows.length) return 'Ближайших показов с бронью нет. В листе «Показы» у показа должно стоять «да» или «донат» в колонке «Бронь».';
+  return '<b>Брони и записи</b>\n' + shows.map(function (x) {
     const s = x.show;
     const st = tkStats_(s.code);
     const wait = all.filter(function (b) { return b.show.toUpperCase() === s.code.toUpperCase() && b.status === RB.STATUS.WAIT; });
-    const open = rbNowMs_() < rbBookingClosesAt_(x.start).getTime();
+    const open = rbNowMs_() < rbBookingClosesAt_(s, x.start).getTime();
+    const donate = s.kind === 'donate';
     return '\n<b>' + tkEsc_(rbLabel_(s, x.start)) + '</b> <code>' + s.code + '</code>\n' +
-      'Продано мест: ' + (st.soldPersons + st.giftPersons) + ' · ждут оплаты: ' + (held[s.code.toUpperCase()] || 0) +
-      ' · свободно: ' + rbFree_(s, held) + ' из ' + s.cap + (open ? '' : ' · бронь закрыта') +
+      (donate ? '💛 за донат · записано мест: ' + st.soldPersons
+        : 'Продано мест: ' + (st.soldPersons + st.giftPersons) + ' · ждут оплаты: ' + (held[s.code.toUpperCase()] || 0)) +
+      ' · свободно: ' + rbFree_(s, held) + ' из ' + s.cap + (open ? '' : donate ? ' · запись закрыта' : ' · бронь закрыта') +
       (wait.length ? '\n' + wait.map(function (b) {
-        return '• ' + tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : '') + ' — ' + rbSeatsWord_(b.seats) + ', ' + tkMoney_(b.sum) +
+        return '• ' + tkEsc_(b.name) + (b.nick || b.contact ? ' ' + tkEsc_(b.nick || b.contact) : '') + (b.channel === 'email' ? ' ✉️' : '') + ' — ' + rbSeatsWord_(b.seats) + ', ' + tkMoney_(b.sum) +
           ' дин., до ' + rbWhen_(b.deadline);
       }).join('\n') : '');
   }).join('\n');
@@ -703,6 +984,7 @@ function rbSummaryText_() {
 /** Раз в 10 минут: снимает просроченные брони, напоминает о сроке и накануне спектакля, а наутро после показа — закрыть продажи. */
 function rbTick() {
   try { tkRemindClose_(); } catch (err) { console.error(err && err.stack ? err.stack : err); }
+  try { rbForget_(); } catch (err) { console.error(err && err.stack ? err.stack : err); }
   const lock = tkLock_();
   if (!lock.tryLock(20000)) return;
   const todo = [];
@@ -718,7 +1000,7 @@ function rbTick() {
       return showsCache[k];
     };
     rbBookings_().forEach(function (b) {
-      if (b.status !== RB.STATUS.WAIT && b.status !== RB.STATUS.PAID) return;
+      if (!rbIsLive_(b)) return;
       const x = getShow(b.show);
       if (!x || !x.start) return;
       if (b.status === RB.STATUS.WAIT) {
@@ -731,7 +1013,7 @@ function rbTick() {
         }
         return;
       }
-      // выкуплена: напоминание за сутки до начала; кто выкупил позже, получает адрес и правила вместе с билетами
+      // выкуплена или запись за донат: напоминание за сутки до начала; кто выкупил позже, получает адрес и правила вместе с билетами
       if (!b.remDay && now >= rbDayBeforeAt_(x.start).getTime() && now < x.start.getTime()) {
         rbSet_(b, 'remDay', 'да');
         todo.push({ kind: 'day', b: b, x: x });
@@ -746,13 +1028,13 @@ function rbTick() {
       const show = t.x.show;
       const start = t.x.start;
       if (t.kind === 'expired') {
-        rbTg_('sendMessage', { chat_id: b.chat, text: rbTextExpired_(b, show, start), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]] } });
+        rbTell_(b, 'expired', rbTextExpired_(b, show, start), show, start);
         rbUpdateTeam_(b, show, start, '⌛ Снята по сроку');
         rbSendTeam_('⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(b.name) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
       } else if (t.kind === 'deadline') {
-        rbTg_('sendMessage', { chat_id: b.chat, text: rbTextDeadline_(b, show, start), parse_mode: 'HTML', reply_markup: rbViewerKeyboard_(true) });
+        rbTell_(b, 'deadline', rbTextDeadline_(b, show, start), show, start);
       } else if (t.kind === 'day') {
-        rbTg_('sendMessage', { chat_id: b.chat, text: rbTextDayBefore_(b, show, start), parse_mode: 'HTML', reply_markup: rbMapKeyboard_() });
+        rbTell_(b, 'day', rbTextDayBefore_(b, show, start), show, start);
       }
     } catch (err) {
       console.error(err && err.stack ? err.stack : err);
@@ -760,14 +1042,30 @@ function rbTick() {
   });
 }
 
+/** Раз в сутки: через RB.FORGET_DAYS дней после показа стираем email, телефон и ключ ссылки. */
+function rbForget_() {
+  const props = PropertiesService.getScriptProperties();
+  const today = Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'yyyyMMdd');
+  if (props.getProperty('RB_FORGOT') === today) return;
+  props.setProperty('RB_FORGOT', today);
+  const starts = {};
+  tkShows_().forEach(function (s) { starts[s.code.toUpperCase()] = rbStart_(s); });
+  const limit = rbNowMs_() - RB.FORGET_DAYS * 86400e3;
+  rbBookings_().forEach(function (b) {
+    if (!b.email && !b.contact && !b.key) return;
+    const start = starts[b.show.toUpperCase()];
+    const when = start ? start.getTime() : new Date(b.created).getTime(); // показ убрали из листа — считаем от даты брони
+    if (when > limit) return;
+    rbSheet_().getRange(b.row, RB_B.email + 1, 1, 3).setValues([['', '', '']]);
+  });
+}
+
 /**
- * Для /my и /start бота-напоминалки: действующие брони человека на показы, которые ещё не начались.
+ * Действующие брони и билеты человека в Telegram на показы, которые ещё не начались.
  * Продажи на показ могут быть уже закрыты — билеты зрителя всё равно показываем.
  */
-function rbMine_(chatId) {
-  const mine = rbBookings_().filter(function (b) {
-    return b.chat === String(chatId) && (b.status === RB.STATUS.WAIT || b.status === RB.STATUS.PAID);
-  });
+function rbMine_(chatId, all) {
+  const mine = (all || rbBookings_()).filter(function (b) { return b.channel === 'tg' && b.chat === String(chatId) && rbIsLive_(b); });
   if (!mine.length) return [];
   const byCode = {};
   tkShows_().forEach(function (s) { byCode[s.code.toUpperCase()] = { show: s, start: rbStart_(s) }; });
@@ -778,13 +1076,16 @@ function rbMine_(chatId) {
     .sort(function (a, c) { return a.start - c.start; });
 }
 
-/** Прислать человеку его брони и выкупленные билеты. false — если показывать нечего или сообщение не ушло. */
+/** Для /my и /start: прислать человеку его брони и билеты. false — если показывать нечего или сообщение не ушло. */
 function rbSendMine_(chatId) {
   const list = rbMine_(chatId);
   if (!list.length) return false;
-  const waiting = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
-  const paid = list.length > waiting.length;
-  const kb = (waiting.length ? rbViewerKeyboard_(true).inline_keyboard : []).concat(paid ? rbMapKeyboard_().inline_keyboard : []);
+  const waiting = list.some(function (x) { return x.b.status === RB.STATUS.WAIT; });
+  const going = list.some(function (x) { return x.b.status === RB.STATUS.GOING; });
+  const ready = list.some(function (x) { return x.b.status !== RB.STATUS.WAIT; });
+  const kb = (waiting ? rbContactKeyboard_() : [])
+    .concat(waiting || going ? [[{ text: 'Мои брони · отменить', web_app: { url: rbAppUrl_('my') } }]] : [])
+    .concat(ready ? rbMapKeyboard_().inline_keyboard : []);
   const r = rbTg_('sendMessage', {
     chat_id: String(chatId), text: rbTextMine_(list), parse_mode: 'HTML', disable_web_page_preview: true,
     reply_markup: { inline_keyboard: kb },
@@ -792,16 +1093,273 @@ function rbSendMine_(chatId) {
   return !!(r && r.ok);
 }
 
+/** Для /start, /my и /afisha: сообщение с кнопкой «Открыть афишу». Если в афише пусто — ничего не шлём и возвращаем false. */
+function rbSendAfisha_(chatId) {
+  if (!rbShows_(true).length) return false;
+  const r = rbTg_('sendMessage', {
+    chat_id: String(chatId), text: 'Ближайшие спектакли, запись и билеты — в афише:',
+    reply_markup: { inline_keyboard: [[{ text: '🎭 Открыть афишу', web_app: { url: rbAppUrl_() } }]] },
+  });
+  return !!(r && r.ok);
+}
+
+/* ===================== Сообщения зрителю: Telegram или письмо ===================== */
+
+/**
+ * Написать зрителю туда, куда он попросил. kind: booked | deadline | expired | cancelled | day | tickets.
+ * Возвращает { ok, description }.
+ */
+function rbTell_(b, kind, html, show, start, images) {
+  if (b.channel === 'email') return rbMail_(b.email, rbSubject_(b, kind, show, start), rbLetter_(b, kind, html), images);
+  return rbTg_('sendMessage', {
+    chat_id: b.chat, text: html, parse_mode: 'HTML', disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: rbTellKeyboard_(b, kind) },
+  });
+}
+
+function rbTellKeyboard_(b, kind) {
+  if (kind === 'expired') return [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]];
+  if (b.kind === 'donate') return kind === 'cancelled' ? [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]] : rbGoingRows_(b);
+  if (kind === 'booked' || kind === 'deadline') return rbViewerKeyboard_(true).inline_keyboard;
+  if (kind === 'cancelled') return rbViewerKeyboard_(false).inline_keyboard;
+  return rbMapKeyboard_().inline_keyboard;
+}
+
+function rbSubject_(b, kind, show, start) {
+  const what = '«' + (show ? show.title : b.show) + '»' + (start ? ', ' + rbDay_(start).replace(/^[^,]+, /, '') + ' в ' + show.time : '');
+  switch (kind) {
+    case 'booked': return 'Бронь принята: ' + what;
+    case 'deadline': return 'Бронь скоро снимется: ' + what;
+    case 'expired': return 'Бронь снята: ' + what;
+    case 'cancelled': return (b.kind === 'donate' ? 'Запись отменена: ' : 'Бронь отменена: ') + what;
+    case 'day': return 'Скоро спектакль: ' + what;
+    default: return (b.kind === 'donate' ? 'Билет: ' : 'Ваши билеты: ') + what;
+  }
+}
+
+/* ===================== Почта ===================== */
+
+/** Адрес и ключ почтальона; null — бронь через email выключена. */
+function rbMailCfg_() {
+  const p = PropertiesService.getScriptProperties();
+  const url = String(p.getProperty('MAIL_URL') || '').trim();
+  const key = String(p.getProperty('MAIL_KEY') || '').trim();
+  if (!url || !key || /^(нет|no|0)$/i.test(String(p.getProperty('RB_EMAIL') || '').trim())) return null;
+  return { url: url, key: key };
+}
+
+/** Запрос к почтальону. Возвращает { ok, left } или { ok: false, error }. */
+function rbMailPost_(body) {
+  const cfg = rbMailCfg_();
+  if (!cfg) return { ok: false, error: 'почта не подключена' };
+  try {
+    const res = UrlFetchApp.fetch(cfg.url, {
+      method: 'post', contentType: 'application/json', payload: JSON.stringify(Object.assign({ key: cfg.key }, body)), muteHttpExceptions: true,
+    });
+    return JSON.parse(res.getContentText());
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err).slice(0, 200) };
+  }
+}
+
+/** Запомнить, сколько писем осталось на сегодня (почтальон сообщает после каждого письма). */
+function rbMailLeft_(left) {
+  PropertiesService.getScriptProperties().setProperty('RB_MAIL_LEFT', Number(left) + '|' + rbNowMs_());
+}
+
+/** Предлагать ли бронь через email: почта подключена и писем больше, чем бережём для билетов и напоминаний. */
+function rbEmailOn_() {
+  if (!rbMailCfg_()) return false;
+  const p = String(PropertiesService.getScriptProperties().getProperty('RB_MAIL_LEFT') || '').split('|');
+  if (p.length < 2) return true; // ещё ничего не отправляли
+  if (Number(p[0]) > RB.MAIL_RESERVE) return true;
+  if (rbNowMs_() - Number(p[1]) < 30 * 60e3) return false;
+  const q = rbMailPost_({ action: 'quota' }); // лимит мог обновиться — переспрашиваем раз в полчаса
+  rbMailLeft_(q.ok ? q.left : 0);
+  return q.ok && q.left > RB.MAIL_RESERVE;
+}
+
+/** Отправить письмо. images: [{ cid, name, blob }] — картинки внутри письма. Возвращает { ok, description }. */
+function rbMail_(to, subject, html, images) {
+  if (!to) return { ok: false, description: 'адрес уже стёрт' };
+  const r = rbMailPost_({
+    action: 'send', to: to, subject: subject, html: html,
+    images: (images || []).map(function (i) { return { cid: i.cid, name: i.name, data: Utilities.base64Encode(i.blob.getBytes()) }; }),
+  });
+  if (r.left !== undefined) rbMailLeft_(r.left);
+  if (!r.ok) console.error('Письмо не ушло («' + subject + '»): ' + r.error);
+  return { ok: !!r.ok, description: r.error || '' };
+}
+
+/** Ссылка «Моя бронь» для зрителя с email. */
+function rbMyUrl_(b) {
+  return rbSiteUrl_('my=' + b.key);
+}
+
+/** Письмо целиком. Стили — прямо в тегах: почтовые программы не читают таблицы стилей. */
+function rbLetter_(b, kind, html) {
+  const btn = function (text, url, solid) {
+    return '<a href="' + url + '" style="display:inline-block;margin:0 8px 8px 0;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;' +
+      (solid ? 'background:#9c6b30;color:#ffffff;border:1px solid #9c6b30' : 'background:#ffffff;color:#9c6b30;border:1px solid #9c6b30') + '">' + text + '</a>';
+  };
+  let buttons = '';
+  if (b && b.key && kind !== 'cancelled' && kind !== 'expired') buttons += btn(b.kind === 'donate' ? 'Мой билет · отменить' : 'Моя бронь', rbMyUrl_(b), true);
+  if (kind === 'tickets' || kind === 'day') buttons += btn('Открыть на карте', rbMapUrl_(), false);
+  if (kind === 'expired' || kind === 'cancelled') buttons += btn('Открыть афишу', rbSiteUrl_(''), true);
+  return '<div style="background:#fbf3e8;padding:20px 12px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#3b2a1e">' +
+    '<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #eadccb;border-radius:14px;padding:22px 20px">' +
+    '<div style="font-size:12px;letter-spacing:2px;font-weight:bold;color:#7a6a5c;margin-bottom:12px">STUDIO MYXA</div>' +
+    '<div>' + html.replace(/\n/g, '<br>') + '</div>' +
+    (buttons ? '<div style="margin-top:18px">' + buttons + '</div>' : '') +
+    '</div></div>';
+}
+
+/** «  Anna@Mail.RU » → «anna@mail.ru»; '' — не похоже на адрес. */
+function rbEmail_(v) {
+  const s = String(v || '').trim().toLowerCase();
+  return s.length <= 100 && /^[^\s@"'<>(),;:\\]+@[a-z0-9а-яё-]+(\.[a-z0-9а-яё-]+)+$/.test(s) && !/^[=+\-]/.test(s) ? s : '';
+}
+
+/** Телефон или @ник, если зритель его указал. */
+function rbContact_(v) {
+  const s = String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 40);
+  const digits = s.replace(/\D/g, '');
+  if (/^[+\d][\d\s()\-.\/]*$/.test(s) && digits.length >= 6) return 'тел. ' + s; // со словом впереди таблица не примет «+381…» за формулу
+  const nick = s.replace(/^(https?:\/\/)?t\.me\//i, '').replace(/^@/, '');
+  return /^[A-Za-z0-9_]{4,32}$/.test(nick) ? '@' + nick : '';
+}
+
+function rbCodeKey_(email) {
+  return 'rb_code_' + email;
+}
+
+/** Шаг 1 на сайте: проверить показ и места, прислать код на email. */
+function rbMailCode_(req) {
+  if (!rbEmailOn_()) return { ok: false, error: 'mail_off', message: 'Сейчас бронь через email недоступна. Забронируйте через Telegram.' };
+  const email = rbEmail_(req.email);
+  if (!email) return { ok: false, error: 'email', message: 'Проверьте адрес: на него придёт билет.' };
+  if (!rbClean_(req.name, 60)) return { ok: false, error: 'name', message: 'Напишите, как к вам обращаться.' };
+  const open = rbOpenShow_(req.show);
+  if (open.error) return { ok: false, error: open.error, message: open.message };
+  const c = rbCount_(req, open.show.kind);
+  if (c.message) return { ok: false, error: 'count', message: c.message };
+  const free = rbFree_(open.show, rbHeld_(rbBookings_()));
+  if (free < c.seats) return rbNoSeats_(free);
+
+  const cache = CacheService.getScriptCache();
+  const props = PropertiesService.getScriptProperties();
+  const hk = 'rb_codes_' + email;
+  const today = Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'yyyyMMdd');
+  const lock = tkLock_();
+  if (!lock.tryLock(10000)) return { ok: false, error: 'busy', message: 'Много запросов одновременно. Попробуйте ещё раз.' };
+  try {
+    const hour = Number(cache.get(hk) || 0);
+    if (hour >= RB.CODES_PER_HOUR) return { ok: false, error: 'rate', message: 'На этот адрес уже отправлено несколько кодов. Проверьте почту и папку «Спам» или попробуйте через час.' };
+    const day = String(props.getProperty('RB_CODES') || '').split('|');
+    const used = day[0] === today ? Number(day[1]) || 0 : 0;
+    if (used >= RB.CODES_PER_DAY) return { ok: false, error: 'mail_off', message: 'Сегодня бронь через email больше недоступна. Забронируйте через Telegram.' };
+    cache.put(hk, String(hour + 1), 3600);
+    props.setProperty('RB_CODES', today + '|' + (used + 1));
+  } finally {
+    lock.releaseLock();
+  }
+  const code = ('00000' + (parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16) % 1000000)).slice(-6);
+  cache.put(rbCodeKey_(email), JSON.stringify({ code: code, tries: 0, till: rbNowMs_() + RB.CODE_MINUTES * 60e3 }), RB.CODE_MINUTES * 60);
+  const sent = rbMail_(email, code + ' — код для брони, Studio MYXA', rbLetter_(null, 'code',
+    'Здравствуйте, ' + tkEsc_(rbClean_(req.name, 60)) + '!\n\nВаш код: <b style="font-size:26px;letter-spacing:4px">' + code + '</b>\n\n' +
+    'Введите его на странице афиши, чтобы завершить бронь на «' + tkEsc_(open.show.title) + '» ' + rbWhen_(open.start) + '. ' +
+    'Код действует ' + RB.CODE_MINUTES + ' минут, места пока не заняты.\n\n' +
+    '<span style="color:#7a6a5c;font-size:14px">Если вы ничего не бронировали, просто не отвечайте на это письмо.</span>'));
+  if (!sent.ok) return { ok: false, error: 'mail', message: 'Письмо не отправилось. Проверьте адрес или забронируйте через Telegram.' };
+  return { ok: true, email: email, minutes: RB.CODE_MINUTES };
+}
+
+/** Шаг 2 на сайте: код из письма → бронь. */
+function rbMailBook_(req) {
+  if (!rbMailCfg_()) return { ok: false, error: 'mail_off', message: 'Сейчас бронь через email недоступна. Забронируйте через Telegram.' };
+  const email = rbEmail_(req.email);
+  const cache = CacheService.getScriptCache();
+  const raw = email ? cache.get(rbCodeKey_(email)) : null;
+  const c = raw ? JSON.parse(raw) : null;
+  if (!c || rbNowMs_() > c.till) return { ok: false, error: 'code_old', message: 'Код устарел. Запросите новый.' };
+  if (String(req.code || '').replace(/\D/g, '') !== c.code) {
+    c.tries++;
+    if (c.tries >= RB.CODE_TRIES) {
+      cache.remove(rbCodeKey_(email));
+      return { ok: false, error: 'code_old', message: 'Слишком много неверных попыток. Запросите новый код.' };
+    }
+    cache.put(rbCodeKey_(email), JSON.stringify(c), Math.max(1, Math.round((c.till - rbNowMs_()) / 1000)));
+    return { ok: false, error: 'code', message: 'Код не подошёл. Проверьте цифры в письме.' };
+  }
+  const r = rbCreate_({ channel: 'email', email: email, contact: rbContact_(req.contact) }, req);
+  if (r.ok) cache.remove(rbCodeKey_(email));
+  return r;
+}
+
+function rbByKey_(key) {
+  return /^[A-Z2-9]{20,}$/.test(key) ? rbBookings_().filter(function (b) { return b.key === key; })[0] || null : null;
+}
+
+/** Страница «Моя бронь» по личной ссылке из письма. */
+function rbView_(key) {
+  const b = rbByKey_(key);
+  const show = b ? tkShow_(b.show) : null;
+  const start = show ? rbStart_(show) : null;
+  if (!start) return { ok: false, error: 'not_found', message: 'Бронь не найдена. Возможно, ссылка скопирована не целиком или спектакль давно прошёл.' };
+  const past = rbNowMs_() >= start.getTime();
+  const ready = b.status === RB.STATUS.PAID || b.status === RB.STATUS.GOING;
+  return {
+    ok: true,
+    booking: {
+      id: b.id, title: show.title, when: rbWhen_(start), name: b.name, list: rbList_(b), seats: b.seats, sum: b.sum, kind: b.kind, gift: b.gift,
+      status: b.status, wait: b.status === RB.STATUS.WAIT, ready: ready, past: past,
+      deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '', addr: rbAddress_(show), map: rbMapUrl_(),
+      canCancel: !past && (b.status === RB.STATUS.WAIT || b.status === RB.STATUS.GOING),
+      tickets: ready ? b.codes.map(function (c) {
+        const t = tkFindTicket_(c);
+        return { code: tkPretty_(c), persons: t ? tkPersons_(t.type) : b.seats, used: !!t && t.status === TK.STATUS.IN, qr: TK.QR_URL + encodeURIComponent(TK.QR_PREFIX + c) };
+      }) : [],
+    },
+    contact: rbPhone_(),
+  };
+}
+
+function rbViewCancel_(key) {
+  return rbCancelMine_(function () { return rbByKey_(key); });
+}
+
 /* ===================== Тексты зрителю ===================== */
 
+function rbContactKeyboard_() {
+  return RB.CONTACTS.map(function (c) { return [{ text: c[0], url: 'https://t.me/' + c[1] }]; });
+}
+
 function rbViewerKeyboard_(withCancel) {
-  const rows = RB.CONTACTS.map(function (c) { return [{ text: c[0], url: 'https://t.me/' + c[1] }]; });
+  const rows = rbContactKeyboard_();
   if (withCancel) rows.push([{ text: 'Мои брони · отменить', web_app: { url: rbAppUrl_('my') } }]);
   return { inline_keyboard: rows };
 }
 
+function rbMapUrl_() {
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(RB.MAP_QUERY);
+}
+
 function rbMapKeyboard_() {
-  return { inline_keyboard: [[{ text: '📍 Открыть на карте', url: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(RB.MAP_QUERY) }]] };
+  return { inline_keyboard: [[{ text: '📍 Открыть на карте', url: rbMapUrl_() }]] };
+}
+
+/** Телефон Анастасии для тех, кто бронировал через email (свойство RB_PHONE), и её Telegram. */
+function rbPhone_() {
+  return { phone: String(PropertiesService.getScriptProperties().getProperty('RB_PHONE') || '').trim(), tg: 'https://t.me/' + RB.CONTACTS[0][1] };
+}
+
+/** Как связаться с Анастасией: в Telegram — кнопка под сообщением, в письме — телефон. */
+function rbAsk_(b, tail) {
+  if (b.channel !== 'email') return 'напишите Анастасии' + tail + '.';
+  const c = rbPhone_();
+  return c.phone
+    ? 'напишите или позвоните Анастасии' + tail + ': <b>' + tkEsc_(c.phone) + '</b>. На этом номере есть Viber и WhatsApp.'
+    : 'напишите Анастасии' + tail + ' в Telegram: ' + c.tg;
 }
 
 function rbAddress_(show) {
@@ -813,13 +1371,24 @@ function rbTextBooked_(b, show, start) {
     rbWeekdayFull_(start) + ', ' + rbDay_(start).replace(/^[^,]+, /, '') + ', в ' + show.time + '.\n\n' +
     'Билеты: ' + rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + tkMoney_(b.sum) + ' дин.</b>\n' +
     'Бронь действует до <b>' + rbWhen_(b.deadline) + '</b>.\n\n' +
-    'Чтобы выкупить билеты наличными, напишите Анастасии — договоримся о встрече. ' +
+    'Чтобы выкупить билеты наличными, ' + rbAsk_(b, ' — договоримся о встрече') + ' ' +
     'Если не выкупить до этого времени, бронь снимется сама.' + rbNoNickNote_(b);
+}
+
+/** Запись за донат: подтверждение и сразу адрес (билет приходит следом). */
+function rbTextGoing_(b, show, start) {
+  const late = rbNowMs_() >= rbDayBeforeAt_(start).getTime();
+  return 'Здравствуйте, ' + tkEsc_(b.name) + '! Вы записаны на спектакль «' + tkEsc_(show.title) + '», ' + rbWhen_(start) + '.\n\n' +
+    'Мест: <b>' + b.seats + '</b>. Вход за донат: сумму выбираете сами.\n' +
+    (b.channel === 'email' ? 'Ниже ваш билет, один на всех. Покажите QR на входе.' : 'Билет с QR, один на всех, придёт следующим сообщением. Покажите его на входе.') +
+    '\n\nАдрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
+    (late ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.' : 'За сутки до начала пришлём напоминание.') +
+    '\n\nЕсли планы изменятся, отмените, пожалуйста, запись — место достанется другим.';
 }
 
 /** Без @ника мы не можем написать зрителю первыми — просим написать самому. */
 function rbNoNickNote_(b) {
-  return b.nick ? '' : '\n\n<b>Важно:</b> у вас в Telegram не указано имя пользователя (@ник), поэтому мы не сможем написать вам первыми. ' +
+  return b.nick || b.channel === 'email' ? '' : '\n\n<b>Важно:</b> у вас в Telegram не указано имя пользователя (@ник), поэтому мы не сможем написать вам первыми. ' +
     'Пожалуйста, напишите Анастасии сами — кнопка ниже.';
 }
 
@@ -828,8 +1397,9 @@ function rbTextMine_(list) {
   const waiting = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
   return '🎟 <b>Ваши билеты</b>\n\n' + list.map(function (x) {
     return '«' + tkEsc_(x.show.title) + '» — ' + rbWhen_(x.start) + '\n' +
-      rbListText_(x.b.n) + (x.b.gift ? '' : ', ' + tkMoney_(x.b.sum) + ' дин.') + '\n' +
-      (x.b.status === RB.STATUS.PAID
+      rbList_(x.b) + (x.b.gift || x.b.kind === 'donate' ? '' : ', ' + tkMoney_(x.b.sum) + ' дин.') + '\n' +
+      (x.b.status === RB.STATUS.GOING ? '💛 Вход за донат. Билет с QR — в этом чате, покажите его на входе.'
+        : x.b.status === RB.STATUS.PAID
         ? (x.b.gift ? '🎁 Подарок.' : '✅ Выкуплено.') + ' Билет с QR — в этом чате, покажите его на входе.'
         : '⏳ Забронировано, выкупить до <b>' + rbWhen_(x.b.deadline) + '</b>.');
   }).join('\n\n') + '\n\n' +
@@ -840,7 +1410,7 @@ function rbTextMine_(list) {
 
 function rbTextDeadline_(b, show, start) {
   return 'Ваша бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' действует до <b>' + rbWhen_(b.deadline) + '</b>. ' +
-    'Чтобы не потерять места, напишите Анастасии и договоритесь о выкупе.' + rbNoNickNote_(b);
+    'Чтобы не потерять места, ' + rbAsk_(b, ' и договоритесь о выкупе') + rbNoNickNote_(b);
 }
 
 function rbTextPaid_(b, show, start, late) {
@@ -854,15 +1424,15 @@ function rbTextPaid_(b, show, start, late) {
 }
 
 function rbTextExpired_(b, show, start) {
-  const open = rbNowMs_() < rbBookingClosesAt_(start).getTime();
+  const open = rbNowMs_() < rbBookingClosesAt_(show, start).getTime();
   return 'Ваша бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' снята: билеты не были выкуплены до ' + rbWhen_(b.deadline) + '. ' +
     'Места снова в продаже. Если вы всё ещё хотите прийти — ' +
     (open ? 'забронируйте заново или купите билет на входе, если останутся места.' : 'приходите и купите билет на входе, если останутся места.');
 }
 
 function rbTextCancelled_(b, show, start) {
-  return 'Бронь на «' + tkEsc_(show ? show.title : b.show) + '»' + (start ? ' ' + rbWhen_(start) : '') + ' отменена. ' +
-    'Если это ошибка, напишите Анастасии.';
+  return (b.kind === 'donate' ? 'Запись на «' : 'Бронь на «') + tkEsc_(show ? show.title : b.show) + '»' + (start ? ' ' + rbWhen_(start) : '') + ' отменена' +
+    (b.kind === 'donate' ? ', билет больше не действует. Если передумаете, запишитесь снова в афише.' : '. Если это ошибка, ' + rbAsk_(b, ''));
 }
 
 function rbTextDayBefore_(b, show, start) {
@@ -871,15 +1441,17 @@ function rbTextDayBefore_(b, show, start) {
     ' ждём вас на спектакль «' + tkEsc_(show.title) + '» в студии МУХА.\n\n' +
     'Адрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
     '<b>ВНИМАНИЕ: не опаздывайте!</b> Приходите за 10–15 минут до начала. После начала спектакля мы уже не сможем вас впустить.\n\n' +
-    'На входе покажите билет с QR из этого чата. Ждём встречи!';
+    (b.channel === 'email' ? 'На входе покажите билет с QR: он в письме с билетами и на вашей странице по кнопке ниже.' : 'На входе покажите билет с QR из этого чата.') +
+    (b.kind === 'donate' ? '\n\nНе получается прийти? ' + (b.channel === 'email' ? 'Отмените запись на той же странице' : 'Нажмите «Не приду»') + ' — место достанется другим.\n\nЖдём встречи!' : ' Ждём встречи!');
 }
 
 /* ===================== Билеты зрителю ===================== */
 
-/** Задание из очереди tkRunJobs: отправить зрителю билеты по выкупленной брони. */
+/** Задание из очереди tkRunJobs: отправить зрителю билеты по выкупленной брони или записи за донат. */
 function rbSendTickets_(job) {
   const b = rbBooking_(job.id);
   if (!b) throw new Error('бронь ' + job.id + ' не найдена.');
+  if (b.status !== RB.STATUS.PAID && b.status !== RB.STATUS.GOING) return; // пока билет собирался, запись отменили
   const show = tkShow_(b.show);
   if (!show) throw new Error('показ ' + b.show + ' не найден.');
   const start = rbStart_(show);
@@ -888,12 +1460,18 @@ function rbSendTickets_(job) {
     return { code: c, persons: tk ? tkPersons_(tk.type) : 1 };
   });
   const late = rbNowMs_() >= rbDayBeforeAt_(start).getTime();
-  const res = rbTg_('sendMessage', { chat_id: b.chat, text: rbTextPaid_(b, show, start, late), parse_mode: 'HTML', reply_markup: rbMapKeyboard_() });
-  if (!res.ok) {
-    throw new Error('бот-напоминалка не смог написать зрителю ' + b.name + ' (' + (res.description || '') + '). ' +
+  const donate = b.kind === 'donate';
+  const mail = b.channel === 'email';
+  const fail = function (what, res) {
+    return new Error(what + ' зрителю ' + b.name + ' (' + (res.description || '') + '). ' +
       'Билеты в таблице есть, коды: ' + b.codes.map(tkPretty_).join(', ') + ' — перешлите их зрителю сами.');
+  };
+  // в Telegram текст идёт первым сообщением (за донат он уже отправлен при записи), в письме — вместе с билетами
+  if (!mail && !donate) {
+    const res = rbTell_(b, 'tickets', rbTextPaid_(b, show, start, late), show, start);
+    if (!res.ok) throw fail('бот-напоминалка не смог написать', res);
   }
-  if (late) {
+  if (late && !b.remDay) {
     const lock = tkLock_();
     lock.waitLock(20000);
     try { rbSet_(b, 'remDay', 'да'); } finally { lock.releaseLock(); }
@@ -908,21 +1486,33 @@ function rbSendTickets_(job) {
   }
   if (!images) images = tkQrBlobs_(items.map(function (i) { return i.code; })); // запасной вариант: простой QR
   let failed = 0;
-  items.forEach(function (it, i) {
-    const caption = show.title + ' · ' + tkShortDate_(show.date) + ', ' + show.time + ' · билет ' + rbForWhom_(it.persons) + ' · код ' + tkPretty_(it.code);
-    const r = rbSendPhoto_(b.chat, images[i], caption);
-    if (!r.ok) failed++;
-  });
+  if (mail) {
+    const text = (donate ? rbTextGoing_(b, show, start) : rbTextPaid_(b, show, start, late)) + '\n\n' + items.map(function (it, i) {
+      return '<img src="cid:t' + i + '" alt="QR-билет ' + tkPretty_(it.code) + '" style="display:block;width:100%;max-width:480px;height:auto;margin:8px 0"><br>Билет ' +
+        rbForWhom_(it.persons) + ', код <b>' + tkPretty_(it.code) + '</b>';
+    }).join('\n\n');
+    const res = rbTell_(b, 'tickets', text, show, start, items.map(function (it, i) {
+      return { cid: 't' + i, name: 'MYXA-' + tkPretty_(it.code) + '.png', blob: images[i] };
+    }));
+    if (!res.ok) throw fail('письмо с билетами не ушло', res);
+  } else {
+    items.forEach(function (it, i) {
+      const caption = show.title + ' · ' + tkShortDate_(show.date) + ', ' + show.time + ' · билет ' + rbForWhom_(it.persons) + ' · код ' + tkPretty_(it.code);
+      const r = rbSendPhoto_(b.chat, images[i], caption);
+      if (!r.ok) failed++;
+    });
+  }
   const show2 = rbLabel_(show, start);
   if (failed) {
     tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(b.name) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
-  } else {
+  } else if (!donate || why) { // о каждой записи за донат отдельно не пишем — итог виден в самом сообщении
     tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
   }
   const fresh = rbBooking_(b.id) || b; // пока отправляли, бронь могли отметить подарком
-  rbUpdateTeam_(fresh, show, start, (fresh.gift ? '🎁 Подарено — ' : '✅ Выкуплено — ') + b.closedBy + ' · билеты отправлены');
+  if (fresh.status !== b.status) return; // успели отменить
+  rbUpdateTeam_(fresh, show, start, donate ? '🎟 Билет отправлен' : (fresh.gift ? '🎁 Подарено — ' : '✅ Выкуплено — ') + b.closedBy + ' · билеты отправлены');
 }
 
 /**
@@ -1011,7 +1601,7 @@ function rbWho_() {
 function rbCheckTicketImage() {
   console.log('Аккаунт: ' + rbWho_());
   const x = rbShows_()[0];
-  if (!x) throw new Error('Нет будущих показов с «да» в колонке «Бронь».');
+  if (!x) throw new Error('Нет будущих показов с «да» или «донат» в колонке «Бронь».');
   SlidesApp.openById(tkTemplateId_(x.show.tgTpl)); // здесь Google запросит доступ к Презентациям, если его нет
   const imgs = rbTicketImages_(x.show, x.start, [{ code: 'TEST' + tkRandomCode_().slice(0, 4), persons: 3 }]);
   const admins = tkTeam_().filter(function (m) { return m.active && tkIsAdmin_(m); });

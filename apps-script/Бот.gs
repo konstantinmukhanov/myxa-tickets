@@ -112,7 +112,8 @@ function setup() {
     console.log('Режим: опрос раз в минуту (WEBAPP_URL не задан).');
   }
   tg('setMyCommands', { commands: [
-    { command: 'my', description: 'Мои записи и отмена' },
+    { command: 'afisha', description: 'Афиша и билеты' },
+    { command: 'my', description: 'Мои билеты и записи' },
     { command: 'stop', description: 'Не присылать напоминания' },
   ] });
 
@@ -212,6 +213,7 @@ function handleUpdate(u) {
   if (/^\/start\b/.test(text)) return onStart(msg);
   if (/^\/stop\b/.test(text)) return onStop(msg);
   if (/^\/my\b/.test(text)) return onMy(msg);
+  if (/^\/afisha\b/.test(text)) return openAfisha(msg.chat.id) || sendAfisha(msg.chat.id, getRegistrations(), false);
   const isAdmin = getAdminChats().includes(String(msg.chat.id)) || isAdminUser(msg.from);
   if (isAdmin && /^\/cancel\b/.test(text)) return onAdminCancel(msg, text.replace(/^\/cancel(@\w+)?/, ''));
   send(msg.chat.id, 'Я бот-напоминалка Studio MYXA: за сутки до спектакля напоминаю о вашей записи.\n' +
@@ -225,7 +227,8 @@ function onStart(msg) {
     // меню организатора: всё, что у гостя, плюс /cancel (гости его не видят)
     tg('setMyCommands', { scope: { type: 'chat', chat_id: msg.chat.id }, commands: [
       { command: 'start', description: 'Начать, как гость' },
-      { command: 'my', description: 'Мои записи и отмена' },
+      { command: 'afisha', description: 'Афиша и билеты' },
+      { command: 'my', description: 'Мои билеты и записи' },
       { command: 'stop', description: 'Не присылать напоминания' },
       { command: 'cancel', description: 'Отменить запись гостя: /cancel @ник' },
     ] });
@@ -241,10 +244,39 @@ function onStart(msg) {
   const booked = sendBookings(sub.chatId);                // брони и билеты из афиши
   const regs = getRegistrations();
   const found = upcomingFor(sub, regs);
-  if (found.length) return confirmTo(sub.chatId, found);
+  const fresh = recentUnmatched(regs).length;
+  if (found.length) confirmTo(sub.chatId, found);
   // билеты есть, а записей через форму нет: «записей нет» не пишем, спрашиваем только о свежей несвязанной записи
-  if (booked && recentUnmatched(regs).length !== 1) return;
-  handleNotFound(sub, regs, false);
+  else if (!booked || fresh === 1) {
+    if (!booked && !fresh && !upcomingShows(regs).length && welcomeToAfisha(sub.chatId)) return;
+    handleNotFound(sub, regs, false);
+  }
+  openAfisha(sub.chatId);
+}
+
+/** Кнопка «Открыть афишу» («Бронь.gs»). false — афиша пуста или не подключена. */
+function openAfisha(chatId) {
+  try {
+    return typeof rbSendAfisha_ === 'function' && rbSendAfisha_(chatId);
+  } catch (err) {
+    console.error(err && err.stack || err);
+    return false;
+  }
+}
+
+/** Приветствие, когда у человека нет ни билетов, ни записей, а спектакли есть только в афише: одно сообщение с кнопкой. */
+function welcomeToAfisha(chatId) {
+  try {
+    if (typeof rbShows_ !== 'function' || !rbShows_(true).length) return false;
+    send(chatId, '🔔 Вы подключены к Studio MYXA. Билетов и записей на ближайшие спектакли у вас пока нет.\n\n' +
+      'Выберите спектакль в афише — билет и напоминание придут сюда.\n\n' +
+      '/my — мои билеты и записи, /stop — не присылать напоминания.',
+      { reply_markup: { inline_keyboard: [[{ text: '🎭 Открыть афишу', web_app: { url: rbAppUrl_() } }]] } });
+    return true;
+  } catch (err) {
+    console.error(err && err.stack || err);
+    return false;
+  }
 }
 
 /** Брони и билеты из афиши («Бронь.gs»). true — если они есть и сообщение ушло. Сбой здесь не мешает остальному ответу. */
@@ -417,6 +449,7 @@ function onCallback(q) {
   tg('answerCallbackQuery', { callback_query_id: q.id });
   const chatId = q.message.chat.id;
   const parts = String(q.data || '').split('|');
+  if (parts[0] === 'rb') return typeof rbViewerCallback_ === 'function' ? rbViewerCallback_(q) : null; // «Не приду» под билетом из афиши
   if (parts[0] === 'x') return askCancel(q, parts);     // «Не приду» → спросить «точно?»
   if (parts[0] === 'X') return onCancel(q, parts);      // «Да, не приду»
   if (parts[0] === 'k') return keepBooking(q, parts);   // «Нет, приду»
@@ -452,8 +485,9 @@ function onMy(msg) {
   const found = upcomingFor(sub, getRegistrations());
   if (!found.length) {
     if (booked) return;
-    return send(msg.chat.id, 'Пока у вас нет записей на ближайшие спектакли. ' +
+    send(msg.chat.id, 'Пока у вас нет записей на ближайшие спектакли. ' +
       (sub.active ? 'Как только запишетесь, напомню за сутки до спектакля.' : 'Напоминания сейчас выключены. Включить — /start.'));
+    return openAfisha(msg.chat.id);
   }
   send(msg.chat.id, 'Ваши записи:\n' + found.map(f => '• «' + f.show + '» — ' + f.dateText).join('\n') +
     '\n\nЕсли не сможете прийти, нажмите кнопку с нужным показом.' +

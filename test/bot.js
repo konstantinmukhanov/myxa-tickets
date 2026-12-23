@@ -61,10 +61,28 @@ const say = (from, text) => {
 let passed = 0;
 const ok = (name, fn) => { fn(); passed++; console.info('✓ ' + name); };
 
-ok('/start и /my без записей и броней — как раньше', () => {
+// кнопка «Открыть афишу» приходит отдельным сообщением; в проверках броней она не нужна
+const AFISHA = 'Ближайшие спектакли, запись и билеты — в афише:';
+const reply = (from, text) => say(from, text).filter((x) => x.text !== AFISHA);
+
+ok('/start новичку: одно приветствие с кнопкой афиши; /my — «записей нет» и кнопка', () => {
   const m = say(GONE, '/start');
-  assert(m[0].text.includes('Сейчас у вас нет записей'));
-  assert(say(GONE, '/my')[0].text.startsWith('Пока у вас нет записей'));
+  assert.strictEqual(m.length, 1, m.map((x) => x.text).join(' | '));
+  assert(m[0].text.startsWith('🔔 Вы подключены к Studio MYXA. Билетов и записей'));
+  assert(m[0].reply_markup.inline_keyboard[0][0].web_app.url.includes('/book/?api='));
+  const my = say(GONE, '/my');
+  assert(my[0].text.startsWith('Пока у вас нет записей') && my[1].text === AFISHA);
+  assert.deepStrictEqual(say(GONE, '/afisha').map((x) => x.text), [AFISHA]);
+});
+
+ok('афиша пуста — ответы как в первой версии', () => {
+  const real = globalThis.rbShows_;
+  globalThis.rbShows_ = () => [];
+  const m = say(GONE, '/start');
+  assert(m[0].text.includes('Сейчас у вас нет записей') && !m.some((x) => x.text === AFISHA));
+  assert.strictEqual(say(GONE, '/my').length, 1);
+  assert(say(GONE, '/afisha')[0].text.startsWith('Уже записались, а я вас не вижу?'));
+  globalThis.rbShows_ = real;
 });
 
 ok('повтор того же сообщения пропускается; занято — просим Телеграм повторить', () => {
@@ -78,7 +96,7 @@ ok('повтор того же сообщения пропускается; за
   assert.strictEqual(r.content, 'busy');
   assert.strictEqual(S.tg.length, n);
   post(GONE, '/my', upd);
-  assert.strictEqual(S.tg.length, n + 1);
+  assert.strictEqual(S.tg.length, n + 2);
 });
 
 addBooking('RWAIT1', 'F-2812-16', WAIT, 'ждёт оплаты', '24.12.2026 12:00');
@@ -91,19 +109,19 @@ addBooking('RGONE3', 'F-1912-16', GONE, 'выкуплена', '18.12.2026 12:00'
 
 ok('/my: бронь ждёт выкупа — срок, контакт Анастасии и отмена', () => {
   // ещё не подписан: бронировал в мини-приложении, боту ничего не писал
-  const m = say(WAIT, '/my');
+  const m = reply(WAIT, '/my');
   assert.strictEqual(m.length, 1, 'только брони, без «записей нет»: ' + m.map((x) => x.text).join(' | '));
   assert(m[0].text.includes('«Финдус и Рождество» — пн, 28 декабря в 16:00\n1 билет на 2 человек, 3 600 дин.\n⏳ Забронировано, выкупить до <b>чт, 24 декабря в 12:00</b>.'), m[0].text);
   assert(m[0].text.includes('напишите Анастасии') && !m[0].text.includes('Выкуплено'));
   const kb = m[0].reply_markup.inline_keyboard.flat();
   assert.deepStrictEqual(kb.map((b) => b.text), ['Написать Анастасии', 'Мои брони · отменить']);
   assert(kb[1].web_app.url.endsWith('&view=my'));
-  assert.strictEqual(say(WAIT, '/my').length, 1);
+  assert.strictEqual(reply(WAIT, '/my').length, 1);
 });
 
 ok('/my и /start: выкупленные билеты — без просьбы выкупить', () => {
   ['/start', '/my'].forEach((c) => {
-    const m = say(PAID, c);
+    const m = reply(PAID, c);
     assert.strictEqual(m.length, 1);
     assert(m[0].text.includes('✅ Выкуплено') && m[0].text.includes('ср, 30 декабря в 18:00') && !m[0].text.includes('Чтобы выкупить'), m[0].text);
     assert.deepStrictEqual(m[0].reply_markup.inline_keyboard.flat().map((b) => b.text), ['📍 Открыть на карте']);
@@ -115,48 +133,48 @@ ok('подарок в /my — без суммы', () => {
   addBooking('RGIFT1', 'F-2812-16', u, 'выкуплена', '23.12.2026 12:00', 'DDDDDDDD');
   const sh = S.sheets['Брони'];
   sh.getRange(sh.getLastRow(), 22).setValue('да');
-  const t = say(u, '/my')[0].text;
+  const t = reply(u, '/my')[0].text;
   assert(t.includes('1 билет на 2 человек\n🎁 Подарок. Билет с QR — в этом чате') && !t.includes('дин.') && !t.includes('Выкуплено'), t);
 });
 
 ok('две брони: по порядку показов; без @ника — просьба написать самому', () => {
-  const t = say(BOTH, '/my')[0].text;
+  const t = reply(BOTH, '/my')[0].text;
   assert(t.indexOf('28 декабря') < t.indexOf('30 декабря') && t.includes('не указано имя пользователя'), t);
 });
 
 ok('отменённые, истёкшие и прошедшие не показываются', () => {
-  assert(say(GONE, '/my')[0].text.startsWith('Пока у вас нет записей'));
+  assert(reply(GONE, '/my')[0].text.startsWith('Пока у вас нет записей'));
 });
 
 ok('продажи на показ закрыты — билет в /my остаётся', () => {
   const rows = S.sheets['Показы'].rows;
   const r = rows.find((x) => x[0] === 'F-3012-18');
   r[15] = '23.12.2026';
-  assert(say(PAID, '/my')[0].text.includes('30 декабря'));
+  assert(reply(PAID, '/my')[0].text.includes('30 декабря'));
   r[15] = '';
 });
 
 ok('бронь и запись через форму вместе: приходят оба сообщения', () => {
   form.appendRow(['20.12.2026 10:00:00', '@maria_test', '1', '1', '17 января 2027 в 16:00']);
   addBooking('RFORM1', 'F-2812-16', FORM, 'выкуплена', '23.12.2026 12:00', 'CCCCCCCC');
-  let m = say(FORM, '/start');
+  let m = reply(FORM, '/start');
   assert(m.length === 2 && m[0].text.includes('Ваши билеты') && m[1].text.startsWith('Нашёл вашу запись'), JSON.stringify(m.map((x) => x.text)));
-  m = say(FORM, '/my');
+  m = reply(FORM, '/my');
   assert(m.length === 2 && m[1].text.startsWith('Ваши записи:\n• «Именинный пирог»'));
 });
 
 ok('организатор: сообщение организатора, затем то же, что гостю', () => {
   addBooking('RKOST1', 'F-2812-16', KOSTYA, 'ждёт оплаты', '24.12.2026 12:00');
-  const m = say(KOSTYA, '/start');
+  const m = reply(KOSTYA, '/start');
   assert(m[0].text.startsWith('🔑 Вы подключены как организатор') && m[1].text.includes('Ваши билеты'));
 });
 
 ok('сбой в брони не ломает ответ бота', () => {
   const real = globalThis.rbSendMine_;
   globalThis.rbSendMine_ = () => { throw new Error('проверка сбоя'); };
-  assert(say(PAID, '/my')[0].text.startsWith('Пока у вас нет записей'));
+  assert(reply(PAID, '/my')[0].text.startsWith('Пока у вас нет записей'));
   globalThis.rbSendMine_ = undefined; // «Бронь.gs» ещё старая
-  assert(say(PAID, '/my')[0].text.startsWith('Пока у вас нет записей'));
+  assert(reply(PAID, '/my')[0].text.startsWith('Пока у вас нет записей'));
   globalThis.rbSendMine_ = real;
 });
 

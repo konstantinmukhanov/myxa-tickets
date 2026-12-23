@@ -44,7 +44,7 @@ const booking = (id) => rows('Брони').find((r) => r[0] === id);
 const answerText = () => tg(TK_TOKEN, 'answerCallbackQuery').pop().payload.text;
 let passed = 0;
 const ok = (name, fn) => {
-  Object.keys(S.cache).forEach((k) => { if (k === 'rb_public' || k.startsWith('rb_rl_')) delete S.cache[k]; });
+  Object.keys(S.cache).forEach((k) => { if (k === 'rb_public' || k === 'rb_public2' || k.startsWith('rb_rl_')) delete S.cache[k]; });
   fn(); passed++; console.info('✓ ' + name);
 };
 
@@ -425,7 +425,7 @@ ok('бронь закрывается за 24 часа, срок выкупа �
 ok('/bron — сводка по показам студии', () => {
   botMsg(KOSTYA, '🎫 Брони');
   const t = lastTo(TK_TOKEN, 'sendMessage', 111).payload.text;
-  assert(t.startsWith('<b>Брони на показы в студии</b>'));
+  assert(t.startsWith('<b>Брони и записи</b>'));
   assert(t.includes('Финдус и Рождество, пн, 28 декабря в 16:00'));
   assert(/Продано мест: 10 · ждут оплаты: 1 · свободно: 15 из 26 · бронь закрыта/.test(t), t);
   assert(t.includes('• Ольга @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));

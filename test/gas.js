@@ -55,10 +55,14 @@ class Sheet {
   getLastRow() { for (let i = this.rows.length; i > 0; i--) if ((this.rows[i - 1] || []).some((v) => v !== '' && v !== undefined)) return i; return 0; }
   getRange(a, b, c, d) {
     if (typeof a === 'string') { const m = a.match(/^([A-Z]):([A-Z])$/); const c1 = m[1].charCodeAt(0) - 64, c2 = m[2].charCodeAt(0) - 64; return new Range(this, 1, c1, Math.max(1, this.getLastRow()), c2 - c1 + 1); }
+    if (b + (d || 1) - 1 > this.getMaxColumns()) throw new Error('Координаты диапазона вне листа «' + this.name + '»');
     return new Range(this, a, b, c || 1, d || 1);
   }
   appendRow(row) { const r = this.getLastRow() + 1; row.forEach((v, j) => this.set(r, j + 1, v)); }
   setFrozenRows() {}
+  getMaxRows() { return 1000; }
+  getMaxColumns() { return this.maxCols || 26; }
+  insertColumnsAfter(at, n) { this.maxCols = this.getMaxColumns() + n; }
   getName() { return this.name; }
 }
 
@@ -86,6 +90,8 @@ function install() {
     formatDate: fmtDate,
     parseDate,
     getUuid: () => crypto.randomUUID(),
+    base64Encode: (b) => toBuf(b).toString('base64'),
+    base64Decode: (t) => toSigned(Buffer.from(t, 'base64')),
     newBlob: (s) => ({ getBytes: () => toSigned(Buffer.from(String(s), 'utf8')) }),
     computeHmacSha256Signature: (value, key) => toSigned(crypto.createHmac('sha256', toBuf(key)).update(toBuf(value)).digest()),
   };
@@ -102,6 +108,7 @@ function install() {
   g.UrlFetchApp = {
     fetch: (url, opts) => {
       opts = opts || {};
+      if (state.mailFetch && url === state.props.MAIL_URL) return { getContentText: () => state.mailFetch(opts.payload) };
       if (url.startsWith('https://docs.google.com/presentation/d/') && url.includes('/export/png')) {
         state.exports = (state.exports || 0) + 1;
         if (state.failExport) return { getResponseCode: () => 403, getHeaders: () => ({ 'Content-Type': 'text/html' }), getBlob: () => null };
@@ -115,7 +122,7 @@ function install() {
         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ contentUrl: 'https://lh.test/' + page }) };
       }
       if (url.startsWith('https://lh.test/')) {
-        return { getBlob: () => ({ kind: 'png-ticket', url, setName(n) { this.name = n; return this; } }) };
+        return { getBlob: () => ({ kind: 'png-ticket', url, getBytes: () => toSigned(Buffer.from('PNG ' + url)), setName(n) { this.name = n; return this; } }) };
       }
       const tok = (url.match(/\/bot([^/]+)\//) || [])[1];
       const method = url.split('/').pop();
@@ -215,4 +222,33 @@ function initData(token, user, authDate) {
   return Object.keys(fields).map((k) => k + '=' + encodeURIComponent(fields[k])).join('&') + '&hash=' + hash;
 }
 
-module.exports = { install, initData, Sheet };
+/** «Почтальон.gs» в отдельном окружении, как отдельный проект. Письма складываются в S.mails. */
+function installMail(S, quota) {
+  const vm = require('vm');
+  const fs = require('fs');
+  const path = require('path');
+  const props = {};
+  S.mails = [];
+  S.mailQuota = quota === undefined ? 100 : quota;
+  const ctx = {
+    console: { log: () => {}, error: () => {} }, JSON, String,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
+    Utilities: { getUuid: () => crypto.randomUUID(), base64Decode: (t) => Buffer.from(t, 'base64'), newBlob: (bytes, type, name) => ({ bytes, type, name }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'studio@example.com' }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ content: t, setMimeType() { return this; } }) },
+    MailApp: {
+      getRemainingDailyQuota: () => S.mailQuota,
+      sendEmail: (m) => { if (S.mailFail) throw new Error('Invalid email'); S.mailQuota--; S.mails.push(m); },
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Почтальон.gs'), 'utf8'), ctx);
+  ctx.setupMail();
+  S.mails.length = 0;
+  S.mailQuota = quota === undefined ? 100 : quota;
+  S.props.MAIL_URL = 'https://script.google.com/macros/s/MAIL/exec';
+  S.props.MAIL_KEY = props.MAIL_KEY;
+  S.mailFetch = (payload) => ctx.doPost({ postData: { contents: payload } }).content;
+}
+
+module.exports = { install, installMail, initData, Sheet };
