@@ -124,6 +124,10 @@ function install() {
       let result = true;
       if (method === 'getMe') result = { username: tok === state.props.BOT_TOKEN ? 'myxa_reminder_bot' : 'myxa_tickets_bot' };
       const blocked = state.blockedChats && payload && state.blockedChats.includes(String(payload.chat_id));
+      // Telegram отклоняет кнопку-ссылку по id, если у человека закрыта приватность, — вместе со всем сообщением
+      if (payload && payload.reply_markup && JSON.stringify(payload.reply_markup).includes('tg://user')) {
+        return { getContentText: () => JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: BUTTON_USER_PRIVACY_RESTRICTED' }) };
+      }
       if (blocked && tok === state.props.BOT_TOKEN) return { getContentText: () => JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked' }) };
       if (method === 'sendMessage') result = { message_id: state.tg.length };
       if (state.tgResults[method]) return { getContentText: () => JSON.stringify(state.tgResults[method]) };

@@ -156,14 +156,24 @@ ok('вторая бронь на тот же показ, больше 6 мест
   assert(rb(ANNA, { action: 'book', show: 'F-3012-18', name: 'Анна', n: { 2: 1 } }).ok);
 });
 
-ok('формула в имени обезвреживается, без ника — кнопка по id', () => {
+ok('формула в имени обезвреживается; зритель без ника — сообщение команде всё равно приходит', () => {
+  const n = mark();
   const r = rb(IVAN, { action: 'book', show: 'F-2812-16', name: '=HYPERLINK("x")', n: { 2: 1 } });
   assert(r.ok);
   const row = booking(r.booking.id);
   assert.strictEqual(row[3], 'HYPERLINK("x")');
   assert.strictEqual(row[4], '');
-  assert.strictEqual(lastTo(TK_TOKEN, 'sendMessage', 111).payload.reply_markup.inline_keyboard[1][0].url, 'tg://user?id=902');
-  assert.strictEqual(rb(IVAN, { action: 'cancel', id: r.booking.id }).ok, true);
+  const team = since(n, TK_TOKEN, 'sendMessage');
+  assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'оба администратора получили бронь');
+  assert.strictEqual(team[0].payload.reply_markup.inline_keyboard.length, 1, 'только «Выкуплено»/«Отменить», без кнопки по id');
+  assert(team[0].payload.text.includes('без ника в Telegram'));
+  assert.strictEqual(JSON.parse(row[20]).length, 2, 'сообщения команде запомнены');
+  const v = since(n, RB_TOKEN, 'sendMessage')[0].payload.text;
+  assert(v.includes('не указано имя пользователя') && v.includes('напишите Анастасии сами'));
+  // отмена зрителем меняет оба сообщения команды
+  const m2 = mark();
+  assert(rb(IVAN, { action: 'cancel', id: r.booking.id }).ok);
+  assert.strictEqual(since(m2, TK_TOKEN, 'editMessageText').length, 2);
 });
 
 ok('бот не может написать зрителю — бронь не держим', () => {

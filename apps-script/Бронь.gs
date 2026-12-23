@@ -482,27 +482,32 @@ function rbLabel_(show, start) {
 
 function rbTeamText_(b, show, start) {
   return '🎫 <b>Бронь</b> · ' + tkEsc_(rbLabel_(show, start)) + '\n' +
-    tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : '') + '\n' +
+    tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram — написать ему нельзя, ждём, что напишет сам</i>') + '\n' +
     rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + tkMoney_(b.sum) + ' дин.</b>\n' +
     'Выкупить до ' + rbWhen_(b.deadline) + ' · <code>' + b.id + '</code>';
 }
 
-function rbContactButton_(b) {
-  return { text: 'Написать зрителю', url: b.nick ? 'https://t.me/' + b.nick.replace(/^@/, '') : 'tg://user?id=' + b.chat };
+/**
+ * Ряд с кнопкой «Написать зрителю» — только если у зрителя есть @ник.
+ * Ссылку по номеру аккаунта (tg://user?id=…) Telegram отклоняет, если у человека закрыта приватность, —
+ * и вместе с ней отклоняет всё сообщение. Поэтому без ника кнопки нет.
+ */
+function rbContactRows_(b) {
+  return b.nick ? [[{ text: 'Написать зрителю', url: 'https://t.me/' + b.nick.replace(/^@/, '') }]] : [];
 }
 
 function rbNotifyTeamNew_(b, show, start) {
   const free = rbFree_(show, rbHeld_(rbBookings_()));
   const text = rbTeamText_(b, show, start) + '\nСвободно ещё: ' + free + ' из ' + show.cap;
-  const kb = {
-    inline_keyboard: [
-      [{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + b.id }, { text: '✖ Отменить', callback_data: 'rb|x|' + b.id }],
-      [rbContactButton_(b)],
-    ],
-  };
+  const actions = [{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + b.id }, { text: '✖ Отменить', callback_data: 'rb|x|' + b.id }];
+  const kb = { inline_keyboard: [actions].concat(rbContactRows_(b)) };
   const msgs = [];
   rbAdmins_().forEach(function (m) {
-    const r = tkSend_(m.id, text, kb);
+    let r = tkSend_(m.id, text, kb);
+    if (!(r && r.ok)) { // запасной вариант: только кнопки действий — сообщение о брони должно дойти всегда
+      console.error('Бронь ' + b.id + ': сообщение для ' + m.name + ' не ушло: ' + JSON.stringify(r));
+      r = tkSend_(m.id, text, { inline_keyboard: [actions] });
+    }
     if (r && r.ok && r.result) msgs.push([m.id, r.result.message_id]);
   });
   rbSet_(b, 'staffMsgs', JSON.stringify(msgs));
@@ -511,8 +516,11 @@ function rbNotifyTeamNew_(b, show, start) {
 /** Поменять сообщения о брони у всех администраторов: дописать итог, убрать кнопки действий. */
 function rbUpdateTeam_(b, show, start, line) {
   const text = rbTeamText_(b, show, start) + '\n\n<b>' + tkEsc_(line) + '</b>';
-  const kb = { inline_keyboard: [[rbContactButton_(b)]] };
-  (b.staffMsgs || []).forEach(function (p) { tkEdit_(p[0], p[1], text, kb); });
+  const kb = { inline_keyboard: rbContactRows_(b) };
+  (b.staffMsgs || []).forEach(function (p) {
+    const r = tkEdit_(p[0], p[1], text, kb);
+    if (r && r.ok === false && kb.inline_keyboard.length) tkEdit_(p[0], p[1], text, { inline_keyboard: [] });
+  });
 }
 
 function rbSendTeam_(html) {
@@ -539,7 +547,7 @@ function rbStaffCallback_(q, member, parts, answer) {
     answer();
     const b = rbBooking_(id);
     const kb = b && b.status === RB.STATUS.WAIT
-      ? { inline_keyboard: [[{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + id }, { text: '✖ Отменить', callback_data: 'rb|x|' + id }], [rbContactButton_(b)]] }
+      ? { inline_keyboard: [[{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + id }, { text: '✖ Отменить', callback_data: 'rb|x|' + id }]].concat(rbContactRows_(b)) }
       : { inline_keyboard: [] };
     return tkTg_('editMessageReplyMarkup', { chat_id: chatId, message_id: mid, reply_markup: kb });
   }
@@ -707,12 +715,18 @@ function rbTextBooked_(b, show, start) {
     'Билеты: ' + rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + tkMoney_(b.sum) + ' дин.</b>\n' +
     'Бронь действует до <b>' + rbWhen_(b.deadline) + '</b>.\n\n' +
     'Чтобы выкупить билеты наличными, напишите Анастасии — договоримся о встрече. ' +
-    'Если не выкупить до этого времени, бронь снимется сама.';
+    'Если не выкупить до этого времени, бронь снимется сама.' + rbNoNickNote_(b);
+}
+
+/** Без @ника мы не можем написать зрителю первыми — просим написать самому. */
+function rbNoNickNote_(b) {
+  return b.nick ? '' : '\n\n<b>Важно:</b> у вас в Telegram не указано имя пользователя (@ник), поэтому мы не сможем написать вам первыми. ' +
+    'Пожалуйста, напишите Анастасии сами — кнопка ниже.';
 }
 
 function rbTextDeadline_(b, show, start) {
   return 'Ваша бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' действует до <b>' + rbWhen_(b.deadline) + '</b>. ' +
-    'Чтобы не потерять места, напишите Анастасии и договоритесь о выкупе.';
+    'Чтобы не потерять места, напишите Анастасии и договоритесь о выкупе.' + rbNoNickNote_(b);
 }
 
 function rbTextPaid_(b, show, start, late) {
