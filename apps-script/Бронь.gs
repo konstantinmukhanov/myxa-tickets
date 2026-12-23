@@ -584,10 +584,12 @@ function rbCreate_(who, req) {
       return rbSameViewer_(x, who) && x.show.toUpperCase() === show.code.toUpperCase() && (x.status === RB.STATUS.WAIT || x.status === RB.STATUS.GOING);
     });
     if (dup) {
+      const mail = who.channel === 'email';
       return {
         ok: false, error: 'exists',
-        message: donate ? 'Вы уже записаны на этот показ. Чтобы изменить число мест, отмените запись и запишитесь заново.'
-          : 'У вас уже есть бронь на этот показ. Отмените её, если хотите изменить, или напишите нам.',
+        message: (donate ? 'Вы уже записаны на этот показ. Чтобы изменить число мест, отмените запись и запишитесь заново.'
+          : 'У вас уже есть бронь на этот показ. Отмените её, если хотите изменить, или напишите нам.') +
+          (mail ? ' Отменить можно по кнопке в письме с ' + (donate ? 'билетом.' : 'бронью.') : ''),
       };
     }
     const free = rbFree_(show, rbHeld_(all));
@@ -1291,6 +1293,8 @@ function rbMailBook_(req) {
     cache.put(rbCodeKey_(email), JSON.stringify(c), Math.max(1, Math.round((c.till - rbNowMs_()) / 1000)));
     return { ok: false, error: 'code', message: 'Код не подошёл. Проверьте цифры в письме.' };
   }
+  // код подошёл — адрес принадлежит зрителю: прошлые письма в лимит больше не считаем, можно бронировать следующий показ
+  cache.remove('rb_codes_' + email);
   const r = rbCreate_({ channel: 'email', email: email, contact: rbContact_(req.contact) }, req);
   if (r.ok) cache.remove(rbCodeKey_(email));
   return r;

@@ -340,6 +340,23 @@ ok('email: не больше 3 кодов в час на адрес, 5 неве�
   assert.strictEqual(rb(null, Object.assign({ action: 'mail_book', code: codeOf(S.mails[S.mails.length - 1]) }, body)).error, 'code_old');
 });
 
+ok('email: подтверждённый адрес может бронировать показ за показом; вторая бронь на тот же показ — понятный отказ', () => {
+  at('10.01.2027 12:20');
+  const book = (body) => {
+    const c = rb(null, Object.assign({ action: 'mail_code', email: 'fam@example.com', name: 'Семья' }, body));
+    assert(c.ok, JSON.stringify(c));
+    return rb(null, Object.assign({ action: 'mail_book', email: 'fam@example.com', name: 'Семья', code: codeOf(S.mails[S.mails.length - 1]) }, body));
+  };
+  assert(book({ show: 'B-2101-16', n: { 1: 1 } }).ok);
+  for (let i = 0; i < 4; i++) {
+    const r = book({ show: 'B-2101-16', n: { 2: 1 } });
+    assert(r.error === 'exists' && r.message.includes('по кнопке в письме с бронью'), JSON.stringify(r));
+  }
+  assert(book({ show: 'D-2001-18', seats: 1 }).ok);
+  ['B-2101-16', 'D-2001-18'].forEach((code) => assert(rb(null, { action: 'view_cancel', key: rows('Брони').find((r) => r[24] === 'fam@example.com' && r[2] === code)[26] }).ok));
+  S.props.RB_CODES = '';
+});
+
 ok('email: писем мало — сайт предлагает только Telegram; лимит вернулся — снова предлагает', () => {
   S.mailQuota = 31;
   assert(rb(null, { action: 'mail_code', email: 'q@example.com', name: 'К', show: 'D-2001-18', seats: 1 }).ok);
