@@ -1,0 +1,484 @@
+/*
+ * Афиша Studio MYXA — одна программа для мини-приложения Telegram (book/) и сайта (afisha/, studio/).
+ * В Telegram зритель узнаётся по подписи initData, и билет приходит в чат с ботом.
+ * На сайте зритель выбирает: перейти в Telegram или получить билет на email (подтверждает адрес кодом из письма).
+ * Сервер — «Бронь.gs» (запросы ?tk=rb, v: 2).
+ */
+(function () {
+  'use strict';
+  var DEFAULT_API = 'https://script.google.com/macros/s/AKfycbxsSUvgjH8zsUwrFAwN3q1uY-R_FeZPDn1v2sjWb8JHcCh8BfxuBrh6zXRiGmVv4wL8XA/exec?tk=rb';
+  var q = new URLSearchParams(location.search);
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var initData = (tg && tg.initData) || '';
+  if (!initData) tg = null; // открыли в обычном браузере
+  var stand = location.pathname.indexOf('/stand/') >= 0;
+  // чужой сервер в адресе страницы не принимаем: иначе по поддельной ссылке можно собирать адреса зрителей
+  var api = q.get('api') || '';
+  var API = (tg || stand) && /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec\?tk=rb$/.test(api) ? api : DEFAULT_API;
+  var startParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || q.get('view') || q.get('show') || '';
+  var state = { shows: [], mine: [], me: {}, plays: {}, contacts: [], bot: '', app: 'afisha', email: false, show: null, n: {}, people: 1, busy: false };
+
+  /* ---------- разметка ---------- */
+  document.getElementById('app').innerHTML =
+    (stand ? '<div class="stand">Тестовый стенд: билеты ненастоящие</div>' : '') +
+    '<main class="wrap">' +
+    '<header id="head"><div class="studio">Studio MYXA</div><h1>Афиша</h1></header>' +
+    '<div id="loading" class="msg">Загружаю афишу…</div>' +
+    '<div id="fatal" class="msg hidden"></div>' +
+    '<section id="list" class="wrap hidden" style="padding:0"><div id="mine" class="card mine hidden"><h2>Мои билеты</h2><div id="mineList"></div></div>' +
+      '<div id="shows"></div><div id="rules" class="note"></div></section>' +
+    '<section id="where" class="hidden"><div class="card">' +
+      '<button class="back" data-go="list" type="button">← Афиша</button>' +
+      '<div><b id="wTitle"></b><div class="sub" id="wWhen"></div></div><h3 style="margin:0">Куда прислать билет?</h3>' +
+      '<a class="btn wide" id="wTg" href="#">В Telegram</a><button class="btn wide ghost" id="wMail" type="button">На email</button>' +
+      '<p class="note">Туда же придёт напоминание за сутки до спектакля.</p></div></section>' +
+    '<section id="form" class="hidden"><form class="card" id="f" novalidate>' +
+      '<button class="back" id="backBtn" data-go="list" type="button">← Афиша</button>' +
+      '<div><b id="fTitle"></b><div class="sub" id="fWhen"></div></div>' +
+      '<div><label for="name">Как к вам обращаться</label><input type="text" id="name" maxlength="60" autocomplete="name"><div class="sub" id="nick"></div></div>' +
+      '<div class="mail"><label for="email">Email: сюда придёт билет</label><input type="email" id="email" maxlength="100" autocomplete="email" inputmode="email"></div>' +
+      '<div class="mail"><label for="contact">Телефон или @ник в Telegram, если хотите</label><input type="text" id="contact" maxlength="40" autocomplete="tel"></div>' +
+      '<div id="kinds"></div>' +
+      '<div class="total"><span id="tSeats"></span><span id="tSum"></span></div>' +
+      '<div class="note" id="fNote"></div>' +
+      '<div class="note mail">Email и телефон нужны только для этой брони. Рекламу не присылаем, через месяц после спектакля данные удаляем.</div>' +
+      '<div class="err hidden" id="fErr" role="alert"></div>' +
+      '<button class="btn wide" id="submit" type="submit" disabled></button></form></section>' +
+    '<section id="codeBox" class="hidden"><form class="card" id="cf" novalidate>' +
+      '<button class="back" data-go="form" type="button">← Изменить данные</button>' +
+      '<div><h2>Код из письма</h2><div class="sub" id="cText"></div></div>' +
+      '<div><label for="code">6 цифр</label><input type="text" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div>' +
+      '<div class="err hidden" id="cErr" role="alert"></div>' +
+      '<button class="btn wide" id="cSubmit" type="submit" disabled></button>' +
+      '<button class="btn ghost" id="cAgain" type="button">Прислать новый код</button>' +
+      '<p class="note">Если письма нет пару минут, посмотрите в папке «Спам».</p></form></section>' +
+    '<section id="done" class="hidden"><div class="card done"><h2 id="dHead"></h2><div id="dText"></div><p class="note" id="dNote"></p>' +
+      '<div class="row"><a class="btn hidden" id="dMy" href="#">Моя бронь</a><button class="btn" id="closeBtn" type="button">Готово</button>' +
+      '<button class="btn ghost" id="moreBtn" type="button">К афише</button></div></div></section>' +
+    '<section id="my" class="hidden"><div class="card" id="myBox"></div></section>' +
+    '</main>';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var SCREENS = ['loading', 'fatal', 'list', 'where', 'form', 'codeBox', 'done', 'my'];
+
+  if (tg) {
+    tg.ready();
+    tg.expand();
+    try { tg.setHeaderColor('#fbf3e8'); tg.setBackgroundColor('#fbf3e8'); } catch (e) {}
+  }
+
+  /* ---------- помощники ---------- */
+  function money(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
+  function plural(n, a, b, c) { var x = Math.abs(n) % 100, y = x % 10; if (x > 10 && x < 20) return c; if (y === 1) return a; if (y >= 2 && y <= 4) return b; return c; }
+  function seats(n) { return n + ' ' + plural(n, 'место', 'места', 'мест'); }
+  function people(n) { return n + ' ' + plural(n, 'человек', 'человека', 'человек'); }
+  function forWhom(k) { return 'на ' + k + ' ' + (k === 1 ? 'человека' : 'человек'); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function kindOf(s) { return s.kind || 'buy'; }
+  function find(code) { return state.shows.filter(function (s) { return s.code === code; })[0]; }
+  function screen(id) {
+    SCREENS.forEach(function (x) { $(x).classList.toggle('hidden', x !== id); });
+    window.scrollTo(0, 0);
+    if (!tg) return;
+    if (id === 'form') tg.BackButton.show(); else { tg.BackButton.hide(); tg.MainButton.hide(); }
+  }
+  function fatal(text) { $('fatal').textContent = text; screen('fatal'); }
+  function err(id, text) {
+    $(id).textContent = text || '';
+    $(id).classList.toggle('hidden', !text);
+    if (text && tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+  }
+  function call(body) {
+    body.v = 2;
+    if (initData) body.initData = initData;
+    return fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+  var NO_NET = 'Нет связи. Проверьте интернет и попробуйте ещё раз.';
+
+  /** Подтверждение: окно Telegram, а на сайте — второе нажатие на ту же кнопку. */
+  function sure(btn, text, again, go) {
+    if (tg && tg.showConfirm) return tg.showConfirm(text, function (yes) { if (yes) go(); });
+    if (btn.getAttribute('data-sure')) return go();
+    btn.setAttribute('data-sure', '1');
+    btn.textContent = again;
+  }
+
+  /* ---------- счётчик переходов (только сайт) ---------- */
+  var store = null;
+  try { store = window.sessionStorage; } catch (e) {}
+  function get(k) { try { return (store && store.getItem(k)) || ''; } catch (e) { return ''; } }
+  function put(k, v) { try { if (store) store.setItem(k, v); } catch (e) {} }
+  var src = q.get('src') || q.get('utm_source') || get('myxa_src');
+  if (src) put('myxa_src', src);
+  var fb = q.has('fbclid') || get('myxa_fb') === '1';
+  if (fb) put('myxa_fb', '1');
+  var sid = get('myxa_sid');
+  if (!sid) { sid = Math.random().toString(36).slice(2, 10); put('myxa_sid', sid); }
+  function hit(ev, s) {
+    if (tg) return;
+    var ref = '';
+    try { ref = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
+    if (ref === location.hostname) ref = '';
+    var body = JSON.stringify({
+      ev: ev, src: src, show: s ? s.code : 'afisha', slot: s ? s.date + ' ' + s.time : '', sid: sid, ref: ref, fb: fb ? '1' : '0',
+      dev: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'телефон' : 'компьютер',
+    });
+    try { fetch(API.replace('?tk=rb', '?tk=hit'), { method: 'POST', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).catch(function () {}); } catch (e) {}
+  }
+
+  /* ---------- афиша ---------- */
+  function load() {
+    screen('loading');
+    return call({ action: tg ? 'init' : 'public' }).then(function (r) {
+      if (!r.ok) return fatal(r.message || 'Не удалось загрузить афишу. Обновите страницу.');
+      state.shows = r.shows;
+      state.plays = r.plays || {};
+      state.mine = r.mine || [];
+      state.me = r.me || {};
+      state.contacts = r.contacts || [];
+      state.bot = r.bot || '';
+      state.app = r.app || state.app;
+      state.email = !!r.email;
+      var target = startParam && find(startParam);
+      var first = !!startParam;
+      var wantMine = startParam === 'my';
+      startParam = '';
+      if (first && target && target.open && target.free > 0) return choose(target);
+      renderList();
+      if (wantMine && state.mine.length) $('mine').scrollIntoView();
+    }).catch(function () { fatal('Не удалось загрузить афишу. Проверьте интернет и обновите страницу.'); });
+  }
+
+  function mineHtml(b) {
+    var going = b.kind === 'donate';
+    var html = '<div class="b"><div><b>' + esc(b.title) + '</b>, ' + esc(b.when) + '</div><div>' + esc(b.list) +
+      (going ? '' : ' — ' + seats(b.seats) + (b.gift ? '' : ', ' + money(b.sum) + ' дин.')) + '</div>';
+    if (b.paid) return html + '<div class="st good">' + (b.gift ? '🎁 Подарок' : 'Выкуплена') + ' — билеты в чате с ботом</div></div>';
+    html += going ? '<div class="st good">Вход за донат — билет в чате с ботом</div>' : '<div class="st wait">Ждёт оплаты до ' + esc(b.deadline) + '</div>';
+    return html + '<div class="row">' + (going ? '' : state.contacts.map(function (c) { return '<a class="btn" href="' + esc(c.url) + '">' + esc(c.label) + '</a>'; }).join('')) +
+      '<button class="btn ghost" data-cancel="' + esc(b.id) + '" type="button">' + (going ? 'Не приду' : 'Отменить бронь') + '</button></div></div>';
+  }
+
+  function slotHtml(s) {
+    var kind = kindOf(s);
+    var acts = '';
+    var free;
+    var low = false;
+    if (kind === 'link') free = 'Билеты онлайн';
+    else if (!s.free) free = s.link ? 'Для брони мест нет' : 'Все места заняты';
+    else if (!s.open) free = kind === 'donate' ? 'Запись закрыта' : s.link ? 'Бронь закрыта' : 'Бронь закрыта, билеты на входе';
+    else {
+      free = 'Свободно ' + seats(s.free) + ' из ' + s.cap;
+      low = s.free <= 6;
+      var verb = kind === 'donate' ? 'Записаться' : 'Забронировать';
+      // на сайте без email выбирать не из чего — сразу открываем Telegram
+      acts = !tg && !state.email && state.bot ? '<a class="btn" data-book="' + esc(s.code) + '" href="' + esc(botUrl(s)) + '">' + verb + '</a>'
+        : '<button class="btn" data-book="' + esc(s.code) + '" type="button">' + verb + '</button>';
+    }
+    if (s.link) acts += '<a class="btn' + (acts ? ' ghost' : '') + '" data-buy="' + esc(s.code) + '" href="' + esc(s.link) + '" target="_blank" rel="noopener">Купить онлайн</a>';
+    return '<div class="slot"><div><div class="when">' + esc(s.day) + ' · ' + esc(s.time) + '</div><div class="free' + (low ? ' low' : '') + '">' + free + '</div></div>' +
+      '<div class="acts">' + acts + '</div></div>';
+  }
+
+  function renderList() {
+    $('mine').classList.toggle('hidden', !state.mine.length);
+    $('mineList').innerHTML = state.mine.map(mineHtml).join('');
+    // карточка — спектакль на одной площадке с одними ценами
+    var groups = {};
+    var order = [];
+    state.shows.forEach(function (s) {
+      var k = JSON.stringify([s.title, kindOf(s), s.venue, s.addr, kindOf(s) === 'link' ? 0 : s.prices]);
+      if (!groups[k]) { groups[k] = []; order.push(k); }
+      groups[k].push(s);
+    });
+    var kinds = {};
+    $('shows').innerHTML = order.map(function (k) {
+      var list = groups[k];
+      var s = list[0];
+      var kind = kindOf(s);
+      kinds[kind] = 1;
+      var play = state.plays[s.title] || {};
+      var meta = [s.age || play.age, play.dur].filter(Boolean).map(esc).join(' · ');
+      var place = [s.venue, s.addr].filter(Boolean).join(', ');
+      var money4 = kind === 'donate' ? '<div class="meta"><b style="color:var(--ink)">Вход за донат</b> — сумму выбираете сами</div>'
+        : kind === 'buy' ? '<div class="prices" aria-label="Цена билета в динарах">' + [1, 2, 3, 4].filter(function (n) { return s.prices[n]; }).map(function (n) {
+          return '<div><b>' + money(s.prices[n]) + '</b>' + (n === 1 ? 'на 1, дин.' : 'на ' + n) + '</div>'; }).join('') + '</div>' : '';
+      return '<article class="card play">' + (play.img ? '<img src="' + esc(play.img) + '" alt="" width="982" height="451">' : '') + '<div class="in">' +
+        '<div><div class="title-row"><h2>' + esc(s.title) + '</h2>' + (meta ? '<span class="meta">' + meta + '</span>' : '') + '</div>' +
+        (place ? '<div class="meta">' + esc(place) + '</div>' : '') + '</div>' +
+        (play.about ? '<p class="about">' + esc(play.about) + '</p>' : '') + money4 +
+        '<div>' + list.map(slotHtml).join('') + '</div></div></article>';
+    }).join('') || '<div class="msg">Ближайших спектаклей пока нет.</div>';
+    $('rules').innerHTML = kinds.buy ? 'Бронь держим сутки, но не позже чем до 2 часов перед началом. За это время билеты нужно выкупить наличными у Анастасии.' : '';
+    screen('list');
+  }
+
+  /* ---------- выбор канала ---------- */
+  function botUrl(s) { return 'https://t.me/' + encodeURIComponent(state.bot) + '/' + encodeURIComponent(state.app) + '?startapp=' + encodeURIComponent(s.code); }
+
+  function choose(s) {
+    state.show = s;
+    if (tg) return openForm(s);
+    $('wTitle').textContent = s.title;
+    $('wWhen').textContent = s.day + ', ' + s.time;
+    $('wTg').href = botUrl(s);
+    $('wTg').classList.toggle('hidden', !state.bot);
+    $('wMail').classList.toggle('hidden', !state.email);
+    if (!state.email && state.bot) $('wTg').textContent = 'Открыть Telegram';
+    screen('where');
+  }
+
+  /* ---------- форма ---------- */
+  function openForm(s) {
+    var donate = kindOf(s) === 'donate';
+    if (state.formFor !== s.code) { state.n = { 1: 0, 2: 0, 3: 0, 4: 0 }; state.people = 1; }
+    state.formFor = s.code;
+    $('fTitle').textContent = s.title;
+    $('fWhen').textContent = s.day + ', ' + s.time + ' · свободно ' + seats(s.free);
+    if (!$('name').value) $('name').value = state.me.name || '';
+    $('nick').textContent = state.me.nick ? 'Telegram: ' + state.me.nick : '';
+    Array.prototype.forEach.call(document.querySelectorAll('.mail'), function (el) { el.classList.toggle('hidden', !!tg); });
+    $('fNote').textContent = donate ? 'Вход за донат. На всех один билет с QR, до ' + s.maxSeats + ' человек. Запись открыта до: ' + s.closesAt + '.'
+      : 'В одной брони до ' + s.maxSeats + ' мест. Бронь открыта до: ' + s.closesAt + '.';
+    err('fErr', '');
+    var stepper = function (k, id, title, sub) {
+      return '<div class="kind"><div>' + title + (sub ? '<div class="p">' + sub + '</div>' : '') + '</div>' +
+        '<div class="step"><button type="button" data-k="' + k + '" data-d="-1" aria-label="' + title + ': меньше">−</button><b id="' + id + '" aria-live="polite">0</b>' +
+        '<button type="button" data-k="' + k + '" data-d="1" aria-label="' + title + ': больше">+</button></div></div>';
+    };
+    $('kinds').innerHTML = donate ? stepper('p', 'np', 'Сколько человек придёт', 'вместе с детьми')
+      : [1, 2, 3, 4].filter(function (k) { return s.prices[k]; }).map(function (k) { return stepper(k, 'n' + k, 'Билет ' + forWhom(k), money(s.prices[k]) + ' дин.'); }).join('');
+    screen('form');
+    if (tg) tg.MainButton.setParams({ color: '#8f6029', text_color: '#ffffff' });
+    update();
+  }
+
+  $('kinds').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-k]');
+    if (!b || b.disabled) return;
+    var k = b.getAttribute('data-k');
+    var d = Number(b.getAttribute('data-d'));
+    if (k === 'p') state.people = Math.max(1, state.people + d);
+    else state.n[k] = Math.max(0, state.n[k] + d);
+    update();
+  });
+
+  function totals() {
+    if (kindOf(state.show) === 'donate') return { seats: state.people, sum: 0, count: 1 };
+    var t = { seats: 0, sum: 0, count: 0 };
+    [1, 2, 3, 4].forEach(function (k) { t.seats += state.n[k] * k; t.sum += state.n[k] * (state.show.prices[k] || 0); t.count += state.n[k]; });
+    return t;
+  }
+
+  function update() {
+    var s = state.show;
+    if (!s) return;
+    var donate = kindOf(s) === 'donate';
+    var t = totals();
+    var room = Math.min(s.maxSeats, s.free);
+    var set = function (k, id, value, step, min) {
+      if (!$(id)) return;
+      $(id).textContent = value;
+      document.querySelector('button[data-k="' + k + '"][data-d="1"]').disabled = t.seats + step > room;
+      document.querySelector('button[data-k="' + k + '"][data-d="-1"]').disabled = value <= min;
+    };
+    if (donate) set('p', 'np', state.people, 1, 1);
+    else [1, 2, 3, 4].forEach(function (k) { set(k, 'n' + k, state.n[k], k, 0); });
+    $('tSum').parentNode.classList.toggle('hidden', donate);
+    $('tSeats').textContent = donate ? '' : seats(t.seats);
+    $('tSum').textContent = donate ? '' : money(t.sum) + ' дин.';
+    var can = t.count > 0 && t.seats <= room && $('name').value.trim() && !state.busy && (tg || /^\S+@\S+\.\S+$/.test($('email').value.trim()));
+    var text = !t.count ? 'Выберите билеты' : !tg ? 'Подтвердить email' : donate ? 'Записаться · ' + people(t.seats) : 'Забронировать · ' + money(t.sum) + ' дин.';
+    $('submit').textContent = state.busy ? 'Отправляю…' : text;
+    $('submit').disabled = !can;
+    if (tg) {
+      tg.MainButton.setText(text);
+      if (!t.count) tg.MainButton.hide();
+      else { tg.MainButton.show(); if (can) tg.MainButton.enable(); else tg.MainButton.disable(); }
+      $('submit').classList.add('hidden'); // в Telegram — большая кнопка внизу
+    }
+  }
+  ['name', 'email'].forEach(function (id) { $(id).addEventListener('input', update); });
+
+  function busy(on) {
+    state.busy = on;
+    if (tg) { if (on) tg.MainButton.showProgress(); else tg.MainButton.hideProgress(); }
+    update();
+    codeUpdate();
+  }
+
+  function request(action) {
+    return {
+      action: action, show: state.show.code, name: $('name').value.trim(), n: state.n, seats: state.people,
+      src: src || (tg ? 'telegram' : 'сайт'),
+      email: tg ? undefined : $('email').value.trim(), contact: tg ? undefined : $('contact').value.trim(),
+    };
+  }
+
+  function seatsLeft(r) {
+    if (r.error !== 'seats' || typeof r.free !== 'number') return;
+    state.show.free = r.free;
+    $('fWhen').textContent = state.show.day + ', ' + state.show.time + ' · свободно ' + seats(r.free);
+  }
+
+  function submit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (state.busy || $('submit').disabled) return;
+    err('fErr', '');
+    if (!tg) return sendCode('fErr');
+    var go = function (allowed) {
+      if (!allowed) return err('fErr', 'Чтобы прислать билет, боту нужно разрешение писать вам. Нажмите кнопку ещё раз и разрешите.');
+      busy(true);
+      call(request('book')).then(function (r) {
+        busy(false);
+        if (!r.ok) { seatsLeft(r); update(); return err('fErr', r.message || 'Не получилось забронировать.'); }
+        finish(r);
+      }).catch(function () { busy(false); err('fErr', NO_NET); });
+    };
+    if (tg.requestWriteAccess && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9')) tg.requestWriteAccess(go);
+    else go(true);
+  }
+
+  /* ---------- код из письма ---------- */
+  function sendCode(errId) {
+    busy(true);
+    call(request('mail_code')).then(function (r) {
+      busy(false);
+      if (!r.ok) { seatsLeft(r); update(); return err(errId, r.message || 'Письмо не отправилось.'); }
+      $('cText').textContent = 'Отправили на ' + r.email + '. Код действует ' + r.minutes + ' минут.';
+      $('code').value = '';
+      err('cErr', '');
+      codeUpdate();
+      screen('codeBox');
+      $('code').focus();
+    }).catch(function () { busy(false); err(errId, NO_NET); });
+  }
+
+  function codeUpdate() {
+    $('cSubmit').disabled = state.busy || $('code').value.replace(/\D/g, '').length !== 6;
+    $('cSubmit').textContent = state.busy ? 'Проверяю…' : state.show && kindOf(state.show) === 'donate' ? 'Записаться' : 'Забронировать';
+    $('cAgain').disabled = state.busy;
+  }
+
+  function submitCode(e) {
+    e.preventDefault();
+    if ($('cSubmit').disabled) return;
+    err('cErr', '');
+    busy(true);
+    var body = request('mail_book');
+    body.code = $('code').value;
+    call(body).then(function (r) {
+      busy(false);
+      if (!r.ok) { seatsLeft(r); return err('cErr', r.message || 'Не получилось забронировать.'); }
+      finish(r);
+    }).catch(function () { busy(false); err('cErr', NO_NET); });
+  }
+
+  /* ---------- готово ---------- */
+  function finish(r) {
+    var b = r.booking;
+    var donate = b.kind === 'donate';
+    state.formFor = '';
+    $('dHead').textContent = donate ? 'Вы записаны' : 'Бронь принята';
+    $('dText').innerHTML = '<p><b>' + esc(b.title) + '</b><br>' + esc(b.when) + '</p><p>' + (donate ? people(b.seats) + ', вход за донат'
+      : esc(b.list) + ' — ' + seats(b.seats) + ', <b>' + money(b.sum) + ' дин.</b></p><p>Бронь действует до <b>' + esc(b.deadline) + '</b>.') + '</p>';
+    var place = tg ? 'в чат с ботом' : 'на ' + $('email').value.trim();
+    $('dNote').textContent = donate ? 'Билет с QR придёт ' + place + ' через пару минут.'
+      : (tg ? 'Мы отправили сообщение ' : 'Мы отправили письмо ') + place + ': в нём срок брони и как договориться с Анастасией о выкупе.';
+    $('dMy').classList.toggle('hidden', !r.key);
+    if (r.key) $('dMy').href = myUrl(r.key);
+    $('closeBtn').classList.toggle('hidden', !tg);
+    screen('done');
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  }
+
+  function myUrl(key) { return '../afisha/?' + (stand && api ? 'api=' + encodeURIComponent(api) + '&' : '') + 'my=' + encodeURIComponent(key); }
+
+  /* ---------- «Моя бронь» по ссылке из письма ---------- */
+  function loadMy(key) {
+    screen('loading');
+    $('loading').textContent = 'Загружаю бронь…';
+    call({ action: 'view', key: key }).then(function (r) {
+      if (!r.ok) return fatal(r.message || 'Бронь не найдена.');
+      renderMy(r, key);
+    }).catch(function () { fatal('Не удалось загрузить бронь. Проверьте интернет и обновите страницу.'); });
+  }
+
+  function renderMy(r, key) {
+    var b = r.booking;
+    var donate = b.kind === 'donate';
+    var c = r.contact || {};
+    var st = b.past ? ['', 'Спектакль уже начался или прошёл'] : b.wait ? ['wait', 'Ждёт оплаты до ' + b.deadline]
+      : b.ready ? ['good', donate ? 'Вы записаны, вход за донат' : b.gift ? '🎁 Подарок' : 'Билеты выкуплены']
+      : ['', (donate ? 'Запись ' : 'Бронь ') + b.status];
+    var tel = String(c.phone || '').replace(/[^\d+]/g, '');
+    $('myBox').innerHTML = '<div><h2>' + esc(b.title) + '</h2><div>' + esc(b.when) + '</div></div>' +
+      '<div>' + esc(b.name) + ' · ' + esc(b.list) + (donate || b.gift ? '' : ', <b>' + money(b.sum) + ' дин.</b>') + '</div>' +
+      '<div class="st ' + st[0] + '">' + esc(st[1]) + '</div>' +
+      (b.wait && !b.past ? '<div><p style="margin:0 0 10px">Чтобы выкупить билеты наличными, свяжитесь с Анастасией.' +
+        (tel ? ' На номере <b style="white-space:nowrap">' + esc(c.phone) + '</b> есть Viber и WhatsApp.' : '') + '</p><div class="row">' +
+        (tel ? '<a class="btn" href="tel:' + esc(tel) + '">Позвонить</a>' : '') + '<a class="btn ghost" href="' + esc(c.tg) + '">Написать в Telegram</a></div></div>' : '') +
+      (b.past ? '' : b.tickets.map(function (t) {
+        return '<div class="qr"><img src="' + esc(t.qr) + '" alt="QR билета ' + esc(t.code) + '" width="240" height="240"><div class="c">' + esc(t.code) + '</div>' +
+          '<div class="sub">Билет ' + forWhom(t.persons) + (t.used ? ' · уже прошли' : '') + '</div></div>';
+      }).join('')) +
+      (b.ready && !b.past ? '<div>Покажите QR на входе. Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.</div>' : '') +
+      ((b.ready || b.wait) && !b.past ? '<div class="sub">' + esc(b.addr) + ' · <a href="' + esc(b.map) + '" target="_blank" rel="noopener">на карте</a></div>' : '') +
+      '<div class="err hidden" id="mErr" role="alert"></div><div class="row">' +
+      (b.canCancel ? '<button class="btn ghost" id="mCancel" type="button">' + (donate ? 'Не приду' : 'Отменить бронь') + '</button>' : '') +
+      '<button class="btn ghost" id="mList" type="button">К афише</button></div>';
+    screen('my');
+    $('mList').onclick = function () { history.replaceState(null, '', myUrl('').replace(/[?&]my=$/, '')); load(); };
+    if (b.canCancel) $('mCancel').onclick = function () {
+      var btn = this;
+      sure(btn, 'Отменить?', donate ? 'Да, не приду: отдать место' : 'Да, отменить бронь', function () {
+        btn.disabled = true;
+        call({ action: 'view_cancel', key: key }).then(function (x) {
+          if (!x.ok) { btn.disabled = false; return err('mErr', x.message || 'Не получилось отменить.'); }
+          loadMy(key);
+        }).catch(function () { btn.disabled = false; err('mErr', NO_NET); });
+      });
+    };
+  }
+
+  /* ---------- нажатия ---------- */
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest ? e.target.closest('[data-book],[data-buy],[data-cancel],[data-go]') : null;
+    if (!t) return;
+    if (t.hasAttribute('data-book')) {
+      var s = find(t.getAttribute('data-book'));
+      if (s) { hit('click', s); if (!t.href) choose(s); }
+    } else if (t.hasAttribute('data-buy')) {
+      hit('click', find(t.getAttribute('data-buy')));
+      if (tg && tg.openLink) { e.preventDefault(); tg.openLink(t.href); }
+    } else if (t.hasAttribute('data-go')) {
+      if (t.getAttribute('data-go') === 'form') screen('form'); else renderList();
+    } else {
+      sure(t, 'Отменить? Места достанутся другим зрителям.', 'Да, отменить', function () {
+        t.disabled = true;
+        var fail = function (text) { t.disabled = false; if (tg && tg.showAlert) tg.showAlert(text); };
+        call({ action: 'cancel', id: t.getAttribute('data-cancel') }).then(function (r) {
+          if (!r.ok) return fail(r.message || 'Не получилось отменить.');
+          load();
+        }).catch(function () { fail(NO_NET); });
+      });
+    }
+  });
+  $('wMail').addEventListener('click', function () { openForm(state.show); });
+  $('f').addEventListener('submit', submit);
+  $('cf').addEventListener('submit', submitCode);
+  $('code').addEventListener('input', codeUpdate);
+  $('cAgain').addEventListener('click', function () { sendCode('cErr'); });
+  $('closeBtn').addEventListener('click', function () { if (tg) tg.close(); });
+  $('moreBtn').addEventListener('click', load);
+  if (tg) {
+    tg.MainButton.onClick(submit);
+    tg.BackButton.onClick(renderList);
+  }
+
+  var my = q.get('my');
+  if (my && !tg) return loadMy(my);
+  hit('view');
+  load();
+})();
