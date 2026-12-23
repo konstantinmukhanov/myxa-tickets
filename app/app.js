@@ -289,7 +289,7 @@
     $('tSeats').textContent = donate ? '' : seats(t.seats);
     $('tSum').textContent = donate ? '' : money(t.sum) + ' дин.';
     var can = t.count > 0 && t.seats <= room && $('name').value.trim() && !state.busy && (tg || /^\S+@\S+\.\S+$/.test($('email').value.trim()));
-    var text = !t.count ? 'Выберите билеты' : !tg ? 'Подтвердить емейл' : donate ? 'Записаться · ' + people(t.seats) : 'Забронировать · ' + money(t.sum) + ' дин.';
+    var text = !t.count ? 'Выберите билеты' : !tg ? 'Подтвердить email' : donate ? 'Записаться · ' + people(t.seats) : 'Забронировать · ' + money(t.sum) + ' дин.';
     $('submit').textContent = state.busy ? 'Отправляю…' : text;
     $('submit').disabled = !can;
     if (tg) {
