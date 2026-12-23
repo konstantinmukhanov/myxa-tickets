@@ -695,6 +695,38 @@ function rbTick() {
   });
 }
 
+/**
+ * Для /my и /start бота-напоминалки: действующие брони человека на показы, которые ещё не начались.
+ * Продажи на показ могут быть уже закрыты — билеты зрителя всё равно показываем.
+ */
+function rbMine_(chatId) {
+  const mine = rbBookings_().filter(function (b) {
+    return b.chat === String(chatId) && (b.status === RB.STATUS.WAIT || b.status === RB.STATUS.PAID);
+  });
+  if (!mine.length) return [];
+  const byCode = {};
+  tkShows_().forEach(function (s) { byCode[s.code.toUpperCase()] = { show: s, start: rbStart_(s) }; });
+  const now = rbNowMs_();
+  return mine
+    .map(function (b) { return Object.assign({ b: b }, byCode[b.show.toUpperCase()]); })
+    .filter(function (x) { return x.start && x.start.getTime() > now; })
+    .sort(function (a, c) { return a.start - c.start; });
+}
+
+/** Прислать человеку его брони и выкупленные билеты. false — если показывать нечего или сообщение не ушло. */
+function rbSendMine_(chatId) {
+  const list = rbMine_(chatId);
+  if (!list.length) return false;
+  const waiting = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
+  const paid = list.length > waiting.length;
+  const kb = (waiting.length ? rbViewerKeyboard_(true).inline_keyboard : []).concat(paid ? rbMapKeyboard_().inline_keyboard : []);
+  const r = rbTg_('sendMessage', {
+    chat_id: String(chatId), text: rbTextMine_(list), parse_mode: 'HTML', disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: kb },
+  });
+  return !!(r && r.ok);
+}
+
 /* ===================== Тексты зрителю ===================== */
 
 function rbViewerKeyboard_(withCancel) {
@@ -724,6 +756,21 @@ function rbTextBooked_(b, show, start) {
 function rbNoNickNote_(b) {
   return b.nick ? '' : '\n\n<b>Важно:</b> у вас в Telegram не указано имя пользователя (@ник), поэтому мы не сможем написать вам первыми. ' +
     'Пожалуйста, напишите Анастасии сами — кнопка ниже.';
+}
+
+/** Список броней и билетов человека (ответ на /my и /start). */
+function rbTextMine_(list) {
+  const waiting = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
+  return '🎟 <b>Ваши билеты</b>\n\n' + list.map(function (x) {
+    return '«' + tkEsc_(x.show.title) + '» — ' + rbWhen_(x.start) + '\n' +
+      rbListText_(x.b.n) + ', ' + tkMoney_(x.b.sum) + ' дин.\n' +
+      (x.b.status === RB.STATUS.PAID
+        ? '✅ Выкуплено. Билет с QR — в этом чате, покажите его на входе.'
+        : '⏳ Забронировано, выкупить до <b>' + rbWhen_(x.b.deadline) + '</b>.');
+  }).join('\n\n') + '\n\n' +
+    (waiting.length
+      ? 'Чтобы выкупить билеты наличными, напишите Анастасии — договоримся о встрече.' + rbNoNickNote_(waiting[0].b)
+      : 'Накануне спектакля пришлю напоминание с адресом.');
 }
 
 function rbTextDeadline_(b, show, start) {

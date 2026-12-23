@@ -238,10 +238,23 @@ function onStart(msg) {
   const sub = upsertSubscriber(msg.chat.id, {
     username: msg.from.username || null, name: fullName(msg.from), active: true,
   });
+  const booked = sendBookings(sub.chatId);                // брони и билеты из афиши
   const regs = getRegistrations();
   const found = upcomingFor(sub, regs);
   if (found.length) return confirmTo(sub.chatId, found);
+  // билеты есть, а записей через форму нет: «записей нет» не пишем, спрашиваем только о свежей несвязанной записи
+  if (booked && recentUnmatched(regs).length !== 1) return;
   handleNotFound(sub, regs, false);
+}
+
+/** Брони и билеты из афиши («Бронь.gs»). true — если они есть и сообщение ушло. Сбой здесь не мешает остальному ответу. */
+function sendBookings(chatId) {
+  try {
+    return typeof rbSendMine_ === 'function' && rbSendMine_(chatId);
+  } catch (err) {
+    console.error(err && err.stack || err);
+    return false;
+  }
 }
 
 /**
@@ -435,8 +448,10 @@ function onStop(msg) {
 function onMy(msg) {
   const sub = getSubscribers().find(s => s.chatId === String(msg.chat.id));
   if (!sub) return onStart(msg);
+  const booked = sendBookings(sub.chatId);                // брони и билеты из афиши
   const found = upcomingFor(sub, getRegistrations());
   if (!found.length) {
+    if (booked) return;
     return send(msg.chat.id, 'Пока у вас нет записей на ближайшие спектакли. ' +
       (sub.active ? 'Как только запишетесь, напомню за сутки до спектакля.' : 'Напоминания сейчас выключены. Включить — /start.'));
   }
