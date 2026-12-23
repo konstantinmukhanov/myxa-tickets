@@ -15,7 +15,7 @@
 const RB = {
   SHEET: 'Брони',
   HEADERS: ['ID', 'Создана', 'Показ', 'Имя', 'Ник', 'chat_id', 'На 1', 'На 2', 'На 3', 'На 4', 'Мест', 'Сумма, дин.', 'Статус',
-    'Оплатить до', 'Напомнили о сроке', 'Напомнили накануне', 'Закрыл', 'Закрыта', 'Коды билетов', 'Источник', 'Сообщения команде'],
+    'Оплатить до', 'Напомнили о сроке', 'Напомнили накануне', 'Закрыл', 'Закрыта', 'Коды билетов', 'Источник', 'Сообщения команде', 'Подарок'],
   STATUS: { WAIT: 'ждёт оплаты', PAID: 'выкуплена', EXPIRED: 'истекла', CANCELLED: 'отменена' },
   CLOSE_BEFORE_H: 24,       // бронирование закрывается за 24 часа до начала
   HOLD_H: 24,               // на выкуп — сутки…
@@ -35,7 +35,7 @@ const RB = {
 // колонки листа «Брони» (с нуля)
 const RB_B = {
   id: 0, created: 1, show: 2, name: 3, nick: 4, chat: 5, n1: 6, n2: 7, n3: 8, n4: 9, seats: 10, sum: 11, status: 12,
-  deadline: 13, remDeadline: 14, remDay: 15, closedBy: 16, closedAt: 17, codes: 18, src: 19, staffMsgs: 20,
+  deadline: 13, remDeadline: 14, remDay: 15, closedBy: 16, closedAt: 17, codes: 18, src: 19, staffMsgs: 20, gift: 21,
 };
 
 // билет на k человек → тип в листе «Билеты» и цена из «Показов»
@@ -68,7 +68,7 @@ function rbSetup() {
 
   const ss = SpreadsheetApp.getActive();
   tkEnsureSheets_(ss); // в «Показах» появятся колонки «На двоих», «Бронь», «Макет Telegram»
-  rbSheet_();
+  rbSheet_().getRange(1, 1, 1, RB.HEADERS.length).setValues([RB.HEADERS]).setFontWeight('bold'); // и новые колонки справа
 
   ScriptApp.getProjectTriggers()
     .filter(function (t) { return t.getHandlerFunction() === 'rbTick'; })
@@ -217,6 +217,7 @@ function rbBookings_() {
       closedBy: String(r[RB_B.closedBy]),
       codes: String(r[RB_B.codes] || '').split(/[\s,]+/).filter(Boolean),
       staffMsgs: msgs,
+      gift: String(r[RB_B.gift] || '').trim() === 'да', // подарена: места заняты, денег нет
     };
   }).filter(function (b) { return b.id; });
 }
@@ -325,7 +326,7 @@ function rbInit_(user) {
       const x = byCode[b.show.toUpperCase()];
       return {
         id: b.id, show: b.show, title: x.show.title, when: rbWhen_(x.start), status: b.status, paid: b.status === RB.STATUS.PAID,
-        list: rbListText_(b.n), seats: b.seats, sum: b.sum, deadline: rbWhen_(b.deadline),
+        list: rbListText_(b.n), seats: b.seats, sum: b.sum, gift: b.gift, deadline: rbWhen_(b.deadline),
       };
     });
   return {
@@ -399,7 +400,7 @@ function rbBook_(user, req) {
     do { id = 'R' + tkRandomCode_().slice(0, RB.ID_LEN - 1); } while (taken[id]);
     const deadline = rbDeadline_(now, start);
     const row = [id, new Date(now), show.code, name, user.username ? '@' + user.username : '', String(user.id), n[1], n[2], n[3], n[4], seats, sum,
-      RB.STATUS.WAIT, deadline, '', '', '', '', '', rbClean_(req.src, 40), '[]'];
+      RB.STATUS.WAIT, deadline, '', '', '', '', '', rbClean_(req.src, 40), '[]', ''];
     const sh = rbSheet_();
     sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
     b = rbBooking_(id);
@@ -482,7 +483,7 @@ function rbLabel_(show, start) {
 function rbTeamText_(b, show, start) {
   return '🎫 <b>Бронь</b> · ' + tkEsc_(rbLabel_(show, start)) + '\n' +
     tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram — написать ему нельзя, ждём, что напишет сам</i>') + '\n' +
-    rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + tkMoney_(b.sum) + ' дин.</b>\n' +
+    rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + (b.gift ? '🎁 подарок' : tkMoney_(b.sum) + ' дин.') + '</b>\n' +
     'Выкупить до ' + rbWhen_(b.deadline) + ' · <code>' + b.id + '</code>';
 }
 
@@ -495,30 +496,44 @@ function rbContactRows_(b) {
   return b.nick ? [[{ text: 'Написать зрителю', url: 'https://t.me/' + b.nick.replace(/^@/, '') }]] : [];
 }
 
+/** Кнопки действий под сообщением о брони: по её состоянию. */
+function rbActionRows_(b) {
+  if (b.status === RB.STATUS.WAIT) {
+    return [
+      [{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + b.id }, { text: '🎁 Подарить', callback_data: 'rb|g|' + b.id }],
+      [{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }],
+    ];
+  }
+  if (b.status === RB.STATUS.PAID && !b.gift) return [[{ text: '🎁 Это был подарок', callback_data: 'rb|p|' + b.id }]];
+  return [];
+}
+
 function rbNotifyTeamNew_(b, show, start) {
   const free = rbFree_(show, rbHeld_(rbBookings_()));
   const text = rbTeamText_(b, show, start) + '\nСвободно ещё: ' + free + ' из ' + show.cap;
-  const actions = [{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + b.id }, { text: '✖ Отменить', callback_data: 'rb|x|' + b.id }];
-  const kb = { inline_keyboard: [actions].concat(rbContactRows_(b)) };
+  const actions = rbActionRows_(b);
+  const kb = { inline_keyboard: actions.concat(rbContactRows_(b)) };
   const msgs = [];
   rbAdmins_().forEach(function (m) {
     let r = tkSend_(m.id, text, kb);
     if (!(r && r.ok)) { // запасной вариант: только кнопки действий — сообщение о брони должно дойти всегда
       console.error('Бронь ' + b.id + ': сообщение для ' + m.name + ' не ушло: ' + JSON.stringify(r));
-      r = tkSend_(m.id, text, { inline_keyboard: [actions] });
+      r = tkSend_(m.id, text, { inline_keyboard: actions });
     }
     if (r && r.ok && r.result) msgs.push([m.id, r.result.message_id]);
   });
   rbSet_(b, 'staffMsgs', JSON.stringify(msgs));
 }
 
-/** Поменять сообщения о брони у всех администраторов: дописать итог, убрать кнопки действий. */
+/** Поменять сообщения о брони у всех, кто ведёт брони: дописать итог, оставить только уместные кнопки. */
 function rbUpdateTeam_(b, show, start, line) {
   const text = rbTeamText_(b, show, start) + '\n\n<b>' + tkEsc_(line) + '</b>';
-  const kb = { inline_keyboard: rbContactRows_(b) };
+  const actions = rbActionRows_(b);
+  const contacts = rbContactRows_(b);
+  const kb = { inline_keyboard: actions.concat(contacts) };
   (b.staffMsgs || []).forEach(function (p) {
     const r = tkEdit_(p[0], p[1], text, kb);
-    if (r && r.ok === false && kb.inline_keyboard.length) tkEdit_(p[0], p[1], text, { inline_keyboard: [] });
+    if (r && r.ok === false && contacts.length) tkEdit_(p[0], p[1], text, { inline_keyboard: actions });
   });
 }
 
@@ -526,7 +541,10 @@ function rbSendTeam_(html) {
   rbAdmins_().forEach(function (m) { tkSend_(m.id, html); });
 }
 
-/** Кнопки «✅ Выкуплено» / «✖ Отменить» в служебном боте. parts: ['rb', действие, ID]. */
+/**
+ * Кнопки под бронью в служебном боте. parts: ['rb', действие, ID].
+ * ok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки.
+ */
 function rbStaffCallback_(q, member, parts, answer) {
   const act = parts[1];
   const id = parts[2];
@@ -542,15 +560,29 @@ function rbStaffCallback_(q, member, parts, answer) {
       reply_markup: { inline_keyboard: [[{ text: 'Да, отменить бронь', callback_data: 'rb|xx|' + id }, { text: '← Назад', callback_data: 'rb|back|' + id }]] },
     });
   }
+  if (act === 'g' || act === 'p') { // подтверждение подарка
+    const b = rbBooking_(id);
+    if (!b) return answer('Бронь не найдена');
+    if (b.gift) return answer('Уже отмечена подарком');
+    if (act === 'g' && b.status !== RB.STATUS.WAIT) return answer('Бронь уже закрыта: ' + b.status);
+    if (act === 'p' && b.status !== RB.STATUS.PAID) return answer('Бронь не выкуплена: ' + b.status);
+    answer();
+    const yes = act === 'g' ? 'Да, подарить ' + rbSeatsWord_(b.seats) + ' бесплатно' : 'Да, подарок: убрать ' + tkMoney_(b.sum) + ' дин. из отчёта';
+    return tkTg_('editMessageReplyMarkup', {
+      chat_id: chatId, message_id: mid,
+      reply_markup: { inline_keyboard: [[{ text: yes, callback_data: 'rb|' + act + act + '|' + id }], [{ text: '← Назад', callback_data: 'rb|back|' + id }]] },
+    });
+  }
   if (act === 'back') {
     answer();
     const b = rbBooking_(id);
-    const kb = b && b.status === RB.STATUS.WAIT
-      ? { inline_keyboard: [[{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + id }, { text: '✖ Отменить', callback_data: 'rb|x|' + id }]].concat(rbContactRows_(b)) }
-      : { inline_keyboard: [] };
-    return tkTg_('editMessageReplyMarkup', { chat_id: chatId, message_id: mid, reply_markup: kb });
+    return tkTg_('editMessageReplyMarkup', {
+      chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: b ? rbActionRows_(b).concat(rbContactRows_(b)) : [] },
+    });
   }
-  if (act !== 'ok' && act !== 'xx') return answer();
+  if (act === 'pp') return rbMarkGift_(id, member, answer);
+  if (act !== 'ok' && act !== 'gg' && act !== 'xx') return answer();
+  const gift = act === 'gg';
 
   const lock = tkLock_();
   if (!lock.tryLock(20000)) return answer('Таблица занята, нажмите ещё раз');
@@ -560,15 +592,16 @@ function rbStaffCallback_(q, member, parts, answer) {
   try {
     b = rbBooking_(id);
     if (!b) return answer('Бронь не найдена');
-    if (b.status === RB.STATUS.PAID) return answer('Уже выкуплена (' + b.closedBy + ')');
+    if (b.status === RB.STATUS.PAID) return answer((b.gift ? 'Уже подарена (' : 'Уже выкуплена (') + b.closedBy + ')');
     if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже ' + (b.status === RB.STATUS.EXPIRED ? 'снята по сроку — продайте бумажный билет' : b.status));
     show = tkShow_(b.show);
     if (!show) return answer('Показ ' + b.show + ' не найден в «Показах»');
-    if (show.closed && act === 'ok') return answer('Продажи на этот показ закрыты');
+    if (show.closed && act !== 'xx') return answer('Продажи на этот показ закрыты');
     if (act === 'xx') {
       rbClose_(b, RB.STATUS.CANCELLED, member.name);
     } else {
-      codes = rbIssueTickets_(b, show, member);
+      codes = rbIssueTickets_(b, show, member, gift);
+      if (gift) { rbSheet_().getRange(b.row, RB_B.gift + 1).setValue('да'); b.gift = true; }
       rbSet_(b, 'codes', codes.join(' '));
       rbClose_(b, RB.STATUS.PAID, member.name);
     }
@@ -583,13 +616,46 @@ function rbStaffCallback_(q, member, parts, answer) {
     rbUpdateTeam_(b, show, start, '✖ Отменена — ' + stamp);
     return;
   }
-  answer('Выкуплено, отправляю билеты');
-  rbUpdateTeam_(b, show, start, '✅ Выкуплено — ' + stamp + ' · билеты отправляются');
+  answer(gift ? 'Подарено, отправляю билеты' : 'Выкуплено, отправляю билеты');
+  rbUpdateTeam_(b, show, start, (gift ? '🎁 Подарено — ' : '✅ Выкуплено — ') + stamp + ' · билеты отправляются');
   tkEnqueue_({ kind: 'rbtickets', chatId: chatId, id: b.id, by: member.name });
 }
 
-/** Создать проданные билеты по брони (под блокировкой). Возвращает коды. */
-function rbIssueTickets_(b, show, member) {
+/**
+ * Бронь закрыли как «выкуплено», а денег не брали: билеты становятся подарком, сумма уходит из отчёта.
+ * У зрителя ничего не меняется — билеты у него уже есть. После закрытия продаж нельзя: деньги уже сверены.
+ */
+function rbMarkGift_(id, member, answer) {
+  const lock = tkLock_();
+  if (!lock.tryLock(20000)) return answer('Таблица занята, нажмите ещё раз');
+  let b;
+  let show;
+  try {
+    b = rbBooking_(id);
+    if (!b) return answer('Бронь не найдена');
+    if (b.gift) return answer('Уже отмечена подарком');
+    if (b.status !== RB.STATUS.PAID) return answer('Бронь не выкуплена: ' + b.status);
+    show = tkShow_(b.show);
+    if (!show) return answer('Показ ' + b.show + ' не найден в «Показах»');
+    if (show.closed) return answer('Продажи на этот показ закрыты, деньги уже сверены');
+    const sh = tkSheet_(TK.SHEET_TICKETS);
+    b.codes.forEach(function (c) {
+      const t = tkFindTicket_(c);
+      if (!t || t.status === TK.STATUS.VOID) return;
+      sh.getRange(t.row, TK_T.gift + 1).setValue('да');
+      tkLog_(member, 'бронь', c, show.code, 'отмечен подарком', 'было ' + t.price + ' дин., бронь ' + b.id);
+    });
+    rbSheet_().getRange(b.row, RB_B.gift + 1).setValue('да');
+    b.gift = true;
+  } finally {
+    lock.releaseLock();
+  }
+  answer('Отмечено: подарок, денег в отчёте нет');
+  rbUpdateTeam_(b, show, rbStart_(show), '🎁 Подарок, денег нет — ' + member.name + ', ' + Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'dd.MM HH:mm'));
+}
+
+/** Создать билеты по брони — проданные или подаренные (под блокировкой). Возвращает коды. */
+function rbIssueTickets_(b, show, member, gift) {
   const sh = tkSheet_(TK.SHEET_TICKETS);
   const last = sh.getLastRow();
   const taken = {};
@@ -601,12 +667,12 @@ function rbIssueTickets_(b, show, member) {
       let c;
       do { c = tkRandomCode_(); } while (taken[c]);
       taken[c] = 1;
-      rows.push([c, show.code, RB_KINDS[k].label, rbPrice_(show, k), TK.STATUS.SOLD, b.id, now, now, member.name, '', '', '']);
+      rows.push([c, show.code, RB_KINDS[k].label, rbPrice_(show, k), TK.STATUS.SOLD, b.id, now, now, member.name, '', '', gift ? 'да' : '']);
     }
   });
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
   rows.forEach(function (r) {
-    tkLog_(member, 'бронь', r[0], show.code, 'продан', r[3] + ' дин., бронь ' + b.id);
+    tkLog_(member, 'бронь', r[0], show.code, gift ? 'подарен' : 'продан', (gift ? 'бесплатно' : r[3] + ' дин.') + ', бронь ' + b.id);
   });
   return rows.map(function (r) { return r[0]; });
 }
@@ -762,9 +828,9 @@ function rbTextMine_(list) {
   const waiting = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
   return '🎟 <b>Ваши билеты</b>\n\n' + list.map(function (x) {
     return '«' + tkEsc_(x.show.title) + '» — ' + rbWhen_(x.start) + '\n' +
-      rbListText_(x.b.n) + ', ' + tkMoney_(x.b.sum) + ' дин.\n' +
+      rbListText_(x.b.n) + (x.b.gift ? '' : ', ' + tkMoney_(x.b.sum) + ' дин.') + '\n' +
       (x.b.status === RB.STATUS.PAID
-        ? '✅ Выкуплено. Билет с QR — в этом чате, покажите его на входе.'
+        ? (x.b.gift ? '🎁 Подарок.' : '✅ Выкуплено.') + ' Билет с QR — в этом чате, покажите его на входе.'
         : '⏳ Забронировано, выкупить до <b>' + rbWhen_(x.b.deadline) + '</b>.');
   }).join('\n\n') + '\n\n' +
     (waiting.length
@@ -778,7 +844,9 @@ function rbTextDeadline_(b, show, start) {
 }
 
 function rbTextPaid_(b, show, start, late) {
-  return 'Спасибо! Билеты на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' выкуплены. ' +
+  return (b.gift
+    ? '🎁 Вам подарили билеты на спектакль «' + tkEsc_(show.title) + '», ' + rbWhen_(start) + '. '
+    : 'Спасибо! Билеты на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' выкуплены. ') +
     'Ниже ваши билеты — покажите QR на входе.\n\nАдрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
     (late
       ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.'
@@ -853,7 +921,8 @@ function rbSendTickets_(job) {
     tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
   }
-  rbUpdateTeam_(b, show, start, '✅ Выкуплено — ' + b.closedBy + ' · билеты отправлены');
+  const fresh = rbBooking_(b.id) || b; // пока отправляли, бронь могли отметить подарком
+  rbUpdateTeam_(fresh, show, start, (fresh.gift ? '🎁 Подарено — ' : '✅ Выкуплено — ') + b.closedBy + ' · билеты отправлены');
 }
 
 /**

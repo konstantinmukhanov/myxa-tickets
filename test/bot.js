@@ -110,6 +110,15 @@ ok('/my и /start: выкупленные билеты — без просьбы
   });
 });
 
+ok('подарок в /my — без суммы', () => {
+  const u = { id: 506, first_name: 'Вера', username: 'vera_test' };
+  addBooking('RGIFT1', 'F-2812-16', u, 'выкуплена', '23.12.2026 12:00', 'DDDDDDDD');
+  const sh = S.sheets['Брони'];
+  sh.getRange(sh.getLastRow(), 22).setValue('да');
+  const t = say(u, '/my')[0].text;
+  assert(t.includes('1 билет на 2 человек\n🎁 Подарок. Билет с QR — в этом чате') && !t.includes('дин.') && !t.includes('Выкуплено'), t);
+});
+
 ok('две брони: по порядку показов; без @ника — просьба написать самому', () => {
   const t = say(BOTH, '/my')[0].text;
   assert(t.indexOf('28 декабря') < t.indexOf('30 декабря') && t.includes('не указано имя пользователя'), t);

@@ -189,8 +189,8 @@ input[type=text] { width: 100%; font: 16px -apple-system, BlinkMacSystemFont, "S
     $('mine').classList.toggle('hidden', !state.mine.length);
     $('mineList').innerHTML = state.mine.map(function (b) {
       return '<div class="b"><div><b>' + esc(b.title) + '</b>, ' + esc(b.when) + '</div>' +
-        '<div>' + esc(b.list) + ' — ' + seats(b.seats) + ', ' + money(b.sum) + ' дин.</div>' +
-        (b.paid ? '<div class="st paid">Выкуплена — билеты в чате с ботом</div>'
+        '<div>' + esc(b.list) + ' — ' + seats(b.seats) + (b.gift ? '' : ', ' + money(b.sum) + ' дин.') + '</div>' +
+        (b.paid ? '<div class="st paid">' + (b.gift ? '🎁 Подарок' : 'Выкуплена') + ' — билеты в чате с ботом</div>'
           : '<div class="st wait">Ждёт оплаты до ' + esc(b.deadline) + '</div>' +
             '<div class="row">' + (state.contacts || []).map(function (c) { return '<a class="btn ghost" href="' + esc(c.url) + '">' + esc(c.label) + '</a>'; }).join('') +
             '<button class="btn ghost" data-cancel="' + esc(b.id) + '" type="button">Отменить бронь</button></div>') +

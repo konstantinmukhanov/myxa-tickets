@@ -140,8 +140,8 @@ ok('бронь: зрителю подтверждение от напомина�
   const team = since(n, TK_TOKEN, 'sendMessage');
   assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'Константин и Настя, без Ксении');
   assert(team[0].payload.text.includes('Анна @anna_p') && team[0].payload.text.includes('Свободно ещё: 22 из 26'));
-  assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['rb|ok|' + annaId, 'rb|x|' + annaId]);
-  assert.strictEqual(team[0].payload.reply_markup.inline_keyboard[1][0].url, 'https://t.me/anna_p');
+  assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard.slice(0, 2).map((r) => r.map((b) => b.callback_data)), [['rb|ok|' + annaId, 'rb|g|' + annaId], ['rb|x|' + annaId]]);
+  assert.strictEqual(team[0].payload.reply_markup.inline_keyboard[2][0].url, 'https://t.me/anna_p');
   assert.strictEqual(JSON.parse(booking(annaId)[20]).length, 2, 'сообщения команде запомнены');
   assert.strictEqual(rb(null, { action: 'public' }).shows[0].free, 22);
 });
@@ -165,7 +165,7 @@ ok('формула в имени обезвреживается; зритель 
   assert.strictEqual(row[4], '');
   const team = since(n, TK_TOKEN, 'sendMessage');
   assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'оба администратора получили бронь');
-  assert.strictEqual(team[0].payload.reply_markup.inline_keyboard.length, 1, 'только «Выкуплено»/«Отменить», без кнопки по id');
+  assert.strictEqual(team[0].payload.reply_markup.inline_keyboard.length, 2, 'только кнопки действий, без кнопки по id');
   assert(team[0].payload.text.includes('без ника в Telegram'));
   assert.strictEqual(JSON.parse(row[20]).length, 2, 'сообщения команде запомнены');
   const v = since(n, RB_TOKEN, 'sendMessage')[0].payload.text;
@@ -222,7 +222,7 @@ ok('Ксения не может выкупать, Настя — да: биле
   const edits = since(n, TK_TOKEN, 'editMessageText');
   assert.strictEqual(edits.length, 2);
   assert(edits[0].payload.text.includes('✅ Выкуплено — Настя'));
-  assert.strictEqual(edits[0].payload.reply_markup.inline_keyboard.length, 1, 'кнопки действий убраны');
+  assert.deepStrictEqual(edits[0].payload.reply_markup.inline_keyboard.map((r) => r[0].text), ['🎁 Это был подарок', 'Написать зрителю'], 'остаётся только «подарок»');
   // повторное нажатие
   botBtn(KOSTYA, 'rb|ok|' + annaId);
   assert(answerText().startsWith('Уже выкуплена'));
@@ -288,6 +288,76 @@ ok('если картинка не собралась никак — прост�
   assert.strictEqual(photo.length, 1);
   assert.strictEqual(photo[0].payload.photo.kind, 'png');
   assert(lastTo(TK_TOKEN, 'sendMessage', 111).payload.text.includes('Картинка билета не собралась'));
+});
+
+ok('подарок: с подтверждением, билет приходит, место занято, денег нет', () => {
+  const GIFT = { id: 960, first_name: 'Вера', username: 'vera_test' };
+  const b = rb(GIFT, { action: 'book', show: 'F-3012-16', name: 'Вера', n: { 2: 1 } }).booking;
+  const before = tkStats_('F-3012-16');
+  const free = rb(null, { action: 'public' }).shows.find((x) => x.code === 'F-3012-16').free;
+  botBtn(KSENIA, 'rb|g|' + b.id);
+  assert.strictEqual(answerText(), 'Брони ведут Константин и Настя');
+  botBtn(NASTYA, 'rb|g|' + b.id, 601);
+  const conf = tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard;
+  assert.deepStrictEqual(conf.map((r) => r[0].text), ['Да, подарить 2 места бесплатно', '← Назад']);
+  assert.strictEqual(booking(b.id)[12], 'ждёт оплаты', 'без подтверждения ничего не происходит');
+  const n = mark();
+  botBtn(NASTYA, 'rb|gg|' + b.id, 601);
+  assert.strictEqual(answerText(), 'Подарено, отправляю билеты');
+  const row = booking(b.id);
+  assert.deepStrictEqual([row[12], row[16], row[21]], ['выкуплена', 'Настя', 'да']);
+  const t = rows('Билеты').filter((x) => x[5] === b.id);
+  assert.deepStrictEqual(t.map((x) => [x[2], x[4], x[8], x[11]]), [['на двоих (на 2)', 'продан', 'Настя', 'да']]);
+  const st = tkStats_('F-3012-16');
+  assert.deepStrictEqual([st.cash - before.cash, st.giftPersons - before.giftPersons, st.byGiver['Настя']], [0, 2, 1]);
+  assert.strictEqual(rb(null, { action: 'public' }).shows.find((x) => x.code === 'F-3012-16').free, free, 'место остаётся занятым');
+  tkRunJobs();
+  const msg = since(n, RB_TOKEN, 'sendMessage').pop().payload;
+  assert(msg.text.startsWith('🎁 Вам подарили билеты на спектакль «Финдус и Рождество», ср, 30 декабря в 16:00. Ниже ваши билеты'), msg.text);
+  assert(!/дин\.|выкуплен/.test(msg.text));
+  assert.strictEqual(since(n, RB_TOKEN, 'sendPhoto').length, 1);
+  const team = tg(TK_TOKEN, 'editMessageText').pop().payload;
+  assert(team.text.includes('🎁 подарок') && team.text.includes('🎁 Подарено — Настя · билеты отправлены') && !team.text.includes('дин.'), team.text);
+  assert.deepStrictEqual(team.reply_markup.inline_keyboard.map((r) => r[0].text), ['Написать зрителю']);
+  botBtn(KOSTYA, 'rb|ok|' + b.id);
+  assert.strictEqual(answerText(), 'Уже подарена (Настя)');
+  const mine = rb(GIFT, { action: 'init' }).mine[0];
+  assert(mine.gift && mine.paid);
+  const chk = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'check', show: 'F-3012-16', code: t[0][0] }) } }).content).result;
+  assert(chk.title.startsWith('Проходите') && chk.sub.includes('подарок'), JSON.stringify(chk));
+});
+
+ok('«Это был подарок»: выкупленная бронь становится подарком, зрителю ничего не приходит', () => {
+  const U = { id: 961, first_name: 'Лев', username: 'lev_test' };
+  const b = rb(U, { action: 'book', show: 'F-3012-16', name: 'Лев', n: { 1: 1, 2: 1 } }).booking;
+  const before = tkStats_('F-3012-16').cash;
+  botBtn(NASTYA, 'rb|p|' + b.id);
+  assert.strictEqual(answerText(), 'Бронь не выкуплена: ждёт оплаты');
+  botBtn(NASTYA, 'rb|ok|' + b.id);
+  tkRunJobs();
+  assert.strictEqual(tkStats_('F-3012-16').cash - before, 5600);
+  const last = tg(TK_TOKEN, 'editMessageText').pop().payload;
+  assert.strictEqual(last.reply_markup.inline_keyboard[0][0].callback_data, 'rb|p|' + b.id, 'кнопка остаётся и после отправки билетов');
+  botBtn(NASTYA, 'rb|p|' + b.id, 602);
+  assert.strictEqual(tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard[0][0].text, 'Да, подарок: убрать 5 600 дин. из отчёта');
+  botBtn(NASTYA, 'rb|back|' + b.id, 602);
+  assert.strictEqual(tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard[0][0].callback_data, 'rb|p|' + b.id);
+  // продажи закрыты — деньги сверены, менять нельзя
+  const show = S.sheets['Показы'].rows.find((x) => x[0] === 'F-3012-16');
+  show[15] = '23.12.2026';
+  botBtn(NASTYA, 'rb|pp|' + b.id, 602);
+  assert(answerText().startsWith('Продажи на этот показ закрыты'));
+  assert.strictEqual(booking(b.id)[21], '');
+  show[15] = '';
+  const n = mark();
+  botBtn(NASTYA, 'rb|pp|' + b.id, 602);
+  assert.strictEqual(tkStats_('F-3012-16').cash, before);
+  assert.deepStrictEqual(rows('Билеты').filter((x) => x[5] === b.id).map((x) => x[11]), ['да', 'да']);
+  assert.strictEqual(since(n, RB_TOKEN).length, 0, 'зрителю ничего не приходит');
+  const ed = since(n, TK_TOKEN, 'editMessageText');
+  assert(ed.length === 2 && ed.every((c) => c.payload.text.includes('🎁 Подарок, денег нет — Настя') && c.payload.reply_markup.inline_keyboard.length === 1));
+  botBtn(KOSTYA, 'rb|pp|' + b.id, 602);
+  assert.strictEqual(answerText(), 'Уже отмечена подарком');
 });
 
 ok('отмена командой — с подтверждением', () => {
