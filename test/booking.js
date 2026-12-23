@@ -363,12 +363,13 @@ ok('/bron — сводка по показам студии', () => {
   assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('Константин и Настя'));
 });
 
-ok('напоминание накануне в 18:00: «завтра», адрес, опоздания; один раз', () => {
-  at('27.12.2026 17:50');
+ok('напоминание ровно за сутки до начала: «завтра», адрес, опоздания; один раз', () => {
+  assert.strictEqual(rbWhen_(rbDayBeforeAt_(rbStart_(tkShow_('F-2812-18')))), 'вс, 27 декабря в 18:00'); // у каждого показа своё время
+  at('27.12.2026 15:50');
   let n = mark();
   rbTick();
   assert(!since(n, RB_TOKEN, 'sendMessage').some((c) => c.payload.text.includes('Напоминаем')));
-  at('27.12.2026 18:00');
+  at('27.12.2026 16:00');
   rbTick();
   const day = since(n, RB_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('Напоминаем'));
   assert.deepStrictEqual(day.map((c) => String(c.payload.chat_id)).sort(), ['901', '950', '953']);
@@ -381,7 +382,7 @@ ok('напоминание накануне в 18:00: «завтра», адре
   assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').filter((c) => c.payload.text.includes('Напоминаем')).length, 0);
 });
 
-ok('выкуп после 18:00 накануне: правила сразу в сообщении, отдельного напоминания нет', () => {
+ok('выкуп меньше чем за сутки до начала: правила сразу в сообщении, отдельного напоминания нет', () => {
   const oid = rows('Брони').filter((x) => x[3] === 'Ольга').pop()[0];
   at('27.12.2026 21:00');
   botBtn(KOSTYA, 'rb|ok|' + oid);

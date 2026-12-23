@@ -21,7 +21,7 @@ const RB = {
   HOLD_H: 24,               // на выкуп — сутки…
   PAY_BEFORE_START_H: 2,    // …но не позже чем за 2 часа до начала
   REMIND_BEFORE_DEADLINE_H: 3,
-  DAY_BEFORE_AT: '18:00',   // напоминание накануне
+  REMIND_BEFORE_START_H: 24, // напоминание о спектакле — за сутки до начала, как у записей через формы
   MAX_SEATS: 6,
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
   APP_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/book/',
@@ -123,10 +123,9 @@ function rbStart_(show) {
   return Utilities.parseDate(s, TK.TZ, 'dd.MM.yyyy HH:mm');
 }
 
-/** Когда слать напоминание накануне: в RB.DAY_BEFORE_AT за день до показа. */
+/** Когда слать напоминание о спектакле: ровно за сутки до начала, как у записей через формы. */
 function rbDayBeforeAt_(start) {
-  const prev = Utilities.formatDate(new Date(start.getTime() - 24 * 3600e3), TK.TZ, 'dd.MM.yyyy');
-  return Utilities.parseDate(prev + ' ' + RB.DAY_BEFORE_AT, TK.TZ, 'dd.MM.yyyy HH:mm');
+  return new Date(start.getTime() - RB.REMIND_BEFORE_START_H * 3600e3);
 }
 
 function rbBookingClosesAt_(start) {
@@ -666,7 +665,7 @@ function rbTick() {
         }
         return;
       }
-      // выкуплена: напоминание накануне (или сразу, если выкупили позже 18:00 накануне)
+      // выкуплена: напоминание за сутки до начала; кто выкупил позже, получает адрес и правила вместе с билетами
       if (!b.remDay && now >= rbDayBeforeAt_(x.start).getTime() && now < x.start.getTime()) {
         rbSet_(b, 'remDay', 'да');
         todo.push({ kind: 'day', b: b, x: x });
