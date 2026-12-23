@@ -299,6 +299,10 @@ ok('email: выкуп отметили — письмо с билетами и Q
   const n = S.mails.length;
   tkRunJobs();
   assert.strictEqual(S.mails.length, n + 1);
+  const sentTo = S.tg.filter((c) => c.token === TK_TOKEN && c.method === 'sendMessage' && c.payload.text.includes('Билеты отправлены')).pop().payload.text;
+  assert(sentTo.includes('Мария, email maria@example.com, тел. +381 11 222 333'), sentTo);
+  assert.strictEqual(rbViewer_({ channel: 'tg', name: 'Анна', nick: '@anna_p' }), 'Анна, Telegram @anna_p');
+  assert.strictEqual(rbViewer_({ channel: 'tg', name: 'Иван', nick: '', id: 'RABCDE' }), 'Иван, Telegram без ника (бронь RABCDE)');
   const m = S.mails[n];
   assert(m.subject.startsWith('Ваши билеты:') && m.htmlBody.includes('cid:t0'));
   assert(m.inlineImages.t0 && m.attachments.length === 1 && /^MYXA-.*\.png$/.test(m.attachments[0].name));

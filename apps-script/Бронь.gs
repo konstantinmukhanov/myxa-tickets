@@ -679,7 +679,7 @@ function rbCancelMine_(find) {
   }
   rbTell_(b, 'cancelled', rbTextCancelled_(b, show, start), show, start);
   rbUpdateTeam_(b, show, start, '✖ Отменил зритель');
-  rbSendTeam_('✖ Зритель отменил ' + (b.kind === 'donate' ? 'запись' : 'бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(b.name) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
+  rbSendTeam_('✖ Зритель отменил ' + (b.kind === 'donate' ? 'запись' : 'бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
   return { ok: true };
 }
 
@@ -751,6 +751,12 @@ function rbAdmins_() {
 
 function rbLabel_(show, start) {
   return show ? show.title + ', ' + (start ? rbWhen_(start) : show.date + ' ' + show.time) : '—';
+}
+
+/** Зритель в сообщениях команде: имя и куда ему пишем — имена совпадают. «Анна, Telegram @anna_p» / «Мария, email maria@…». */
+function rbViewer_(b) {
+  if (b.channel === 'email') return b.name + ', ' + (b.email ? 'email ' + b.email : 'email уже стёрт') + (b.contact ? ', ' + b.contact : '');
+  return b.name + ', Telegram ' + (b.nick || 'без ника (бронь ' + b.id + ')');
 }
 
 function rbTeamText_(b, show, start) {
@@ -975,7 +981,7 @@ function rbSummaryText_() {
         : 'Продано мест: ' + (st.soldPersons + st.giftPersons) + ' · ждут оплаты: ' + (held[s.code.toUpperCase()] || 0)) +
       ' · свободно: ' + rbFree_(s, held) + ' из ' + s.cap + (open ? '' : donate ? ' · запись закрыта' : ' · бронь закрыта') +
       (wait.length ? '\n' + wait.map(function (b) {
-        return '• ' + tkEsc_(b.name) + (b.nick || b.contact ? ' ' + tkEsc_(b.nick || b.contact) : '') + (b.channel === 'email' ? ' ✉️' : '') + ' — ' + rbSeatsWord_(b.seats) + ', ' + tkMoney_(b.sum) +
+        return '• ' + tkEsc_(rbViewer_(b)) + ' — ' + rbSeatsWord_(b.seats) + ', ' + tkMoney_(b.sum) +
           ' дин., до ' + rbWhen_(b.deadline);
       }).join('\n') : '');
   }).join('\n');
@@ -1032,7 +1038,7 @@ function rbTick() {
       if (t.kind === 'expired') {
         rbTell_(b, 'expired', rbTextExpired_(b, show, start), show, start);
         rbUpdateTeam_(b, show, start, '⌛ Снята по сроку');
-        rbSendTeam_('⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(b.name) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
+        rbSendTeam_('⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
       } else if (t.kind === 'deadline') {
         rbTell_(b, 'deadline', rbTextDeadline_(b, show, start), show, start);
       } else if (t.kind === 'day') {
@@ -1477,7 +1483,7 @@ function rbSendTickets_(job) {
   const donate = b.kind === 'donate';
   const mail = b.channel === 'email';
   const fail = function (what, res) {
-    return new Error(what + ' зрителю ' + b.name + ' (' + (res.description || '') + '). ' +
+    return new Error(what + ' зрителю ' + rbViewer_(b) + ' (' + (res.description || '') + '). ' +
       'Билеты в таблице есть, коды: ' + b.codes.map(tkPretty_).join(', ') + ' — перешлите их зрителю сами.');
   };
   // в Telegram текст идёт первым сообщением (за донат он уже отправлен при записи), в письме — вместе с билетами
@@ -1518,10 +1524,10 @@ function rbSendTickets_(job) {
   }
   const show2 = rbLabel_(show, start);
   if (failed) {
-    tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(b.name) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
+    tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(rbViewer_(b)) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
   } else if (!donate || why) { // о каждой записи за донат отдельно не пишем — итог виден в самом сообщении
-    tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
+    tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(rbViewer_(b)) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
   }
   const fresh = rbBooking_(b.id) || b; // пока отправляли, бронь могли отметить подарком

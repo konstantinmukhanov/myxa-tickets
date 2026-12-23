@@ -428,7 +428,7 @@ ok('/bron — сводка по показам студии', () => {
   assert(t.startsWith('<b>Брони и записи</b>'));
   assert(t.includes('Финдус и Рождество, пн, 28 декабря в 16:00'));
   assert(/Продано мест: 10 · ждут оплаты: 1 · свободно: 15 из 26 · бронь закрыта/.test(t), t);
-  assert(t.includes('• Ольга @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));
+  assert(t.includes('• Ольга, Telegram @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));
   botMsg(KSENIA, '/bron');
   assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('Константин и Настя'));
 });
