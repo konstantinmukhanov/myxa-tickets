@@ -202,7 +202,7 @@
       '<div class="acts">' + acts + '</div></div>';
   }
 
-  /** Срок выкупа: у каждого спектакля с бронью и ещё раз в форме, рядом с кнопкой. */
+  /** Срок выкупа: только в форме брони, прямо перед кнопкой. */
   var HOLD = '<div class="hold"><b>Бронь нужно выкупить в течение суток</b>Наличными и не позже чем за 2 часа до начала, иначе места освободятся. Кому написать, будет в подтверждении брони.</div>';
 
   /** Карточка спектакля: в афише — с ценами и показами, в репертуаре — только о спектакле. */
@@ -251,8 +251,7 @@
       var money4 = kind === 'donate' ? '<div class="meta"><b style="color:var(--ink)">Вход за донат</b> — сумму выбираете сами</div>'
         : Object.keys(s.prices || {}).length ? '<div class="prices" aria-label="Цена билета в динарах">' + [1, 2, 3, 4].filter(function (n) { return s.prices[n]; }).map(function (n) {
           return '<div><b>' + money(s.prices[n]) + '</b>' + (n === 1 ? 'на 1, дин.' : 'на ' + n) + '</div>'; }).join('') + '</div>' : '';
-      var rule = kind === 'buy' && list.some(function (x) { return x.open && x.free; }) ? HOLD : '';
-      return playHtml(s.title, play, meta, place, money4 + rule + '<div>' + list.map(slotHtml).join('') + '</div>');
+      return playHtml(s.title, play, meta, place, money4 + '<div>' + list.map(slotHtml).join('') + '</div>');
     }).join('') || '<div class="msg">Ближайших спектаклей пока нет.</div>';
     // репертуар: спектакли из листа «Спектакли», на которые сейчас нет показов
     var rest = Object.keys(state.plays).filter(function (t) { return !state.shows.some(function (s) { return s.title === t; }); });

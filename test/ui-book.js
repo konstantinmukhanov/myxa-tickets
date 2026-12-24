@@ -106,8 +106,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(/Билеты только онлайн/.test(list) && /2 500на 1, дин\.6 750на 38 000на 4/.test(list), 'цены у показа только онлайн: ' + list);
   check(!(await page.$('[data-book="L-2201-15"]')), 'кнопки брони у показа только онлайн нет');
   check(await page.$$eval('[data-buy]', (a) => a.length) === 3, 'кнопки «Купить онлайн»');
-  const holds = await page.$$eval('#list .hold', (a) => a.map((x) => x.closest('.card').querySelector('h2').textContent));
-  check(holds.length === 1 && holds[0] === 'Финдус и Рождество', 'срок выкупа — только у спектакля с бронью: ' + holds);
+  check(!(await page.$('#list .hold')) && !/выкупить/.test(list), 'в афише срока выкупа нет: он в форме брони');
   const rep = nb(await page.textContent('#rep'));
   check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);
   check(!/Соловей|Финдус|Клаус/.test(rep), 'спектакли с показами в репертуаре не повторяются');
