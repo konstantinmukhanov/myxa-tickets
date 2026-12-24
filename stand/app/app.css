@@ -7,6 +7,7 @@
   --ink: #111111;
   --muted: #595959;
   --err: #b3261e;
+  --red: #de1f2a;
   --display: "Neucha", "Comic Sans MS", cursive;
   --body: "PT Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
   color-scheme: light;
@@ -48,8 +49,8 @@ a { color: var(--ink); }
 .btn { border: 2px solid var(--ink); border-radius: 0; padding: 11px 14px; min-height: 44px; background: var(--ink); color: #fff; font: 700 15px/1.2 var(--body); cursor: pointer; text-align: center; text-decoration: none; display: inline-block; }
 .btn:hover { background: #3a3a3a; }
 .btn.ghost { background: #fff; color: var(--ink); }
-/* клякса краски (цвет и картинку ставит paint() в app.js); брызги выходят за край кнопки */
-.btn.paint { position: relative; isolation: isolate; background: var(--paint); border-color: transparent; }
+/* клякса краски (картинку ставит paint() в app.js); брызги выходят за край кнопки */
+.btn.paint { position: relative; isolation: isolate; background: var(--red); color: #fff; border-color: transparent; }
 .btn.paint.blob { background: none; }
 .btn.blob::before { content: ""; position: absolute; z-index: -1; inset: -17px -22px; background: var(--blob) center / 100% 100% no-repeat; transition: transform .18s ease-out; pointer-events: none; }
 .btn.blob:hover::before { transform: scale(1.05) rotate(-1.2deg); }
