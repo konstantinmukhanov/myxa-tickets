@@ -35,7 +35,8 @@ a { color: var(--accent); }
 .title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .meta { color: var(--muted); font-size: 14px; }
 .about { margin: 0; font-size: 15px; }
-#shows { display: grid; gap: 16px; }
+#shows, #rep { display: grid; gap: 16px; }
+#rep { margin-top: 14px; }
 .slot { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
 .slot:last-child { padding-bottom: 0; }
 .slot .when { font-weight: 700; font-variant-numeric: tabular-nums; }

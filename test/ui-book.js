@@ -34,6 +34,7 @@ const show = (code, title, date, time, cap, kind, url, o) => {
 const appUrl = rbSetup().replace('https://konstantinmukhanov.github.io/myxa-tickets/', 'https://pages.test/');
 const plays = S.sheets['Спектакли'].rows;
 Object.assign(plays.find((r) => r[0] === 'Соловей'), { 2: 'Сказка Андерсена в театре предметов.', 3: '40 минут' });
+plays.push(['Оловянный солдатик', 'studio/findus.jpg', 'История стойкого солдатика и бумажной балерины.', '50 минут', '6+ лет'], ['Муми-тролль и комета', '', 'Кукольный спектакль.', '', '']); // показов нет — репертуар
 // часть мест уже занята: 22 продано на 21.01 18:00 и все на 23.01
 const tk = S.sheets['Билеты'];
 for (let i = 0; i < 22; i++) tk.appendRow(['X' + i, 'B-2101-18', 'обычный', 2000, 'продан', 'b', new Date(), new Date(), 'К', '', '', '']);
@@ -103,6 +104,10 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(/чт, 21 января · 16:00/.test(list) && /Свободно 4 места из 26/.test(list) && /Вход за донат/.test(list) && /40 минут/.test(list), 'афиша: ' + list);
   check(/Для брони мест нет/.test(list), 'наши места кончились, онлайн-продажа осталась');
   check(await page.$$eval('[data-buy]', (a) => a.length) === 3, 'кнопки «Купить онлайн»');
+  const rep = nb(await page.textContent('#rep'));
+  check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);
+  check(!/Соловей|Финдус|Клаус/.test(rep), 'спектакли с показами в репертуаре не повторяются');
+  check(await page.$$eval('#rep button, #rep a', (a) => a.length) === 0 && !/Оловянный/.test(list), 'забронировать из репертуара нельзя');
   await shot(page, 'b1-list');
   await page.click('[data-buy="L-2201-15"]');
   check(await page.evaluate(() => window.__opened) === 'https://tickets.example/klaus', 'покупка открывается из Telegram');
