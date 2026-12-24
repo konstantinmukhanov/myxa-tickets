@@ -34,7 +34,7 @@ const show = (code, title, date, time, cap, kind, url, o) => {
 const appUrl = rbSetup().replace('https://konstantinmukhanov.github.io/myxa-tickets/', 'https://pages.test/');
 const plays = S.sheets['Спектакли'].rows;
 Object.assign(plays.find((r) => r[0] === 'Соловей'), { 2: 'Сказка Андерсена в театре предметов.', 3: '40 минут' });
-plays.push(['Оловянный солдатик', 'studio/findus.jpg', 'История стойкого солдатика и бумажной балерины.', '50 минут', '6+ лет'], ['Муми-тролль и комета', '', 'Кукольный спектакль.', '', '']); // показов нет — репертуар
+plays.push(['Оловянный солдатик', 'studio/findus.jpg', 'История стойкого солдатика и бумажной балерины. '.repeat(6) + '\n\nЧитают двое', '50 минут', '6+ лет'], ['Муми-тролль и комета', '', 'Кукольный спектакль.', '', '']); // показов нет — репертуар
 // часть мест уже занята: 22 продано на 21.01 18:00 и все на 23.01
 const tk = S.sheets['Билеты'];
 for (let i = 0; i < 22; i++) tk.appendRow(['X' + i, 'B-2101-18', 'обычный', 2000, 'продан', 'b', new Date(), new Date(), 'К', '', '', '']);
@@ -107,8 +107,16 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   const rep = nb(await page.textContent('#rep'));
   check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);
   check(!/Соловей|Финдус|Клаус/.test(rep), 'спектакли с показами в репертуаре не повторяются');
-  check(await page.$$eval('#rep button, #rep a', (a) => a.length) === 0 && !/Оловянный/.test(list), 'забронировать из репертуара нельзя');
+  check(await page.$$eval('#rep button:not(.more), #rep a', (a) => a.length) === 0 && !/Оловянный/.test(list), 'забронировать из репертуара нельзя');
+  check(await page.$$eval('button.more:not(.hidden)', (a) => a.length) === 1, '«Подробнее» только у длинного описания');
   await shot(page, 'b1-list');
+  const more = page.locator('#rep button.more:not(.hidden)');
+  const h0 = await page.locator('#rep .about').first().evaluate((p) => p.clientHeight);
+  await more.click();
+  check((await more.textContent()) === 'Свернуть' && await page.locator('#rep .about').first().evaluate((p) => p.clientHeight) > h0 * 2, 'описание раскрылось');
+  await shot(page, 'b1-more');
+  await more.click();
+  check((await more.textContent()) === 'Подробнее' && await page.locator('#rep .about').first().evaluate((p) => p.clientHeight) === h0, 'описание свернулось');
   await page.click('[data-buy="L-2201-15"]');
   check(await page.evaluate(() => window.__opened) === 'https://tickets.example/klaus', 'покупка открывается из Telegram');
 
