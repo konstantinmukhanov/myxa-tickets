@@ -177,7 +177,7 @@
       (going ? '' : ' — ' + seats(b.seats) + (b.gift ? '' : ', ' + money(b.sum) + ' дин.')) + '</div>';
     if (b.paid) return html + '<div class="st good">' + (b.gift ? '🎁 Подарок' : 'Выкуплена') + ' — билеты в чате с ботом</div></div>';
     html += going ? '<div class="st good">Вход за донат — билет в чате с ботом</div>' : '<div class="st wait">Ждёт оплаты до ' + esc(b.deadline) + '</div>';
-    return html + '<div class="row">' + (going ? '' : state.contacts.map(function (c) { return '<a class="btn" href="' + esc(c.url) + '">' + esc(c.label) + '</a>'; }).join('')) +
+    return html + '<div class="row">' + (going ? '' : (b.contact ? [b.contact] : state.contacts).map(function (c) { return '<a class="btn" href="' + esc(c.url) + '">' + esc(c.label) + '</a>'; }).join('')) +
       '<button class="btn ghost" data-cancel="' + esc(b.id) + '" type="button">' + (going ? 'Не приду' : 'Отменить бронь') + '</button></div></div>';
   }
 
@@ -231,7 +231,7 @@
         (play.about ? '<p class="about">' + esc(play.about) + '</p>' : '') + money4 +
         '<div>' + list.map(slotHtml).join('') + '</div></div></article>';
     }).join('') || '<div class="msg">Ближайших спектаклей пока нет.</div>';
-    $('rules').innerHTML = kinds.buy ? 'Бронь держим сутки, но не позже чем до 2 часов перед началом. За это время билеты нужно выкупить наличными у Анастасии.' : '';
+    $('rules').innerHTML = kinds.buy ? 'Бронь держим сутки, но не позже чем до 2 часов перед началом. За это время билеты нужно выкупить наличными: кому написать, будет в подтверждении брони.' : '';
     screen('list');
   }
 
@@ -406,7 +406,7 @@
       : esc(b.list) + ' — ' + seats(b.seats) + ', <b>' + money(b.sum) + ' дин.</b></p><p>Бронь действует до <b>' + esc(b.deadline) + '</b>.') + '</p>';
     var place = tg ? 'в чат с ботом' : 'на ' + $('email').value.trim();
     $('dNote').textContent = donate ? 'Билет с QR придёт ' + place + ' через пару минут.'
-      : (tg ? 'Мы отправили сообщение ' : 'Мы отправили письмо ') + place + ': в нём срок брони и как договориться с Анастасией о выкупе.';
+      : (tg ? 'Мы отправили сообщение ' : 'Мы отправили письмо ') + place + ': в нём срок брони и кому написать о выкупе.';
     $('dMy').classList.toggle('hidden', !r.key);
     if (r.key) $('dMy').href = myUrl(r.key);
     $('closeBtn').classList.toggle('hidden', !tg);
@@ -437,9 +437,9 @@
     $('myBox').innerHTML = '<div><h2>' + esc(b.title) + '</h2><div>' + esc(b.when) + '</div></div>' +
       '<div>' + esc(b.name) + ' · ' + esc(b.list) + (donate || b.gift ? '' : ', <b>' + money(b.sum) + ' дин.</b>') + '</div>' +
       '<div class="st ' + st[0] + '">' + esc(st[1]) + '</div>' +
-      (b.wait && !b.past ? '<div><p style="margin:0 0 10px">Чтобы выкупить билеты наличными, свяжитесь с Анастасией.' +
-        (tel ? ' На номере <b style="white-space:nowrap">' + esc(c.phone) + '</b> есть Viber и WhatsApp.' : '') + '</p><div class="row">' +
-        (tel ? '<a class="btn" href="tel:' + esc(tel) + '">Позвонить</a>' : '') + '<a class="btn ghost" href="' + esc(c.tg) + '">Написать в Telegram</a></div></div>' : '') +
+      (b.wait && !b.past ? '<div><p style="margin:0 0 10px">Чтобы выкупить билеты наличными, напишите ' + (tel ? 'или позвоните ' : '') + esc(c.name || 'нам') + '.' +
+        (tel ? ' Телефон: <b style="white-space:nowrap">' + esc(c.phone) + '</b>' + (c.apps ? ', на этом номере есть Viber и WhatsApp.' : '.') : '') + '</p><div class="row">' +
+        (tel ? '<a class="btn" href="tel:' + esc(tel) + '">Позвонить</a>' : '') + (c.tg ? '<a class="btn ghost" href="' + esc(c.tg) + '">Написать в Telegram</a>' : '') + '</div></div>' : '') +
       (b.past ? '' : b.tickets.map(function (t) {
         return '<div class="qr"><img src="' + esc(t.qr) + '" alt="QR билета ' + esc(t.code) + '" width="240" height="240"><div class="c">' + esc(t.code) + '</div>' +
           '<div class="sub">Билет ' + forWhom(t.persons) + (t.used ? ' · уже прошли' : '') + '</div></div>';

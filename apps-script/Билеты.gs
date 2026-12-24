@@ -4,7 +4,12 @@
  * Живёт в том же проекте Apps Script, что и бот-напоминалка («Бот.gs»), и пишет в ту же таблицу.
  * Все имена начинаются с tk / TK_, чтобы не пересекаться с «Бот.gs» и «Расчёт.gs».
  *
- * Листы:  «Показы» (заполняете вы), «Билеты», «Билеты · журнал», «Билеты · команда» (заполняет бот).
+ * Листы:  «Показы» (заполняете вы), «Билеты», «Билеты · журнал», «Билеты · команда», «Билеты · доступ» (заполняет бот).
+ *
+ * Роли. Админ — всё и по всем показам. Остальным роль назначается на показ (или на все, вместе с будущими):
+ *   сотрудник — предпродажа, вход, подарки, брони, довыпуск билетов, деньги по своим показам;
+ *   контролёр — вход и продажа на входе; видит заполнение и только свои наличные.
+ * Права проверяются на сервере: tkRoleAt_ (роль на показе) и tkCan_ (можно ли действие).
  * Свойства скрипта: TK_BOT_TOKEN, TK_SCANNER_URL (страница сканера), WEBAPP_URL (уже есть у напоминалки).
  *
  * В «Бот.gs» первой строкой функции doPost должно стоять:
@@ -18,11 +23,15 @@ const TK = {
   SHEET_TICKETS: 'Билеты',
   SHEET_LOG: 'Билеты · журнал',
   SHEET_TEAM: 'Билеты · команда',
+  SHEET_ACCESS: 'Билеты · доступ',
   SHOWS_HEADERS: ['Код', 'Спектакль', 'Дата', 'Время', 'Мест', 'Обычный, дин.', 'Семейный на 4, дин.', 'Площадка', 'Макет', 'Семейный на 3, дин.', 'Адрес', 'Возраст',
-    'На двоих, дин.', 'Бронь', 'Макет Telegram', 'Продажи закрыты', 'Закрыл продажи', 'Закрыть бронь за, ч', 'Ссылка на продажу', 'Собрано донатов, дин.'],
+    'На двоих, дин.', 'Бронь', 'Макет Telegram', 'Продажи закрыты', 'Закрыл продажи', 'Закрыть бронь за, ч', 'Ссылка на продажу', 'Собрано донатов, дин.', 'Контакт для выкупа'],
   TICKETS_HEADERS: ['Код', 'Показ', 'Тип', 'Цена, дин.', 'Статус', 'Партия', 'Создан', 'Продан', 'Продал', 'Прошёл', 'Пропустил', 'Подарок'],
   LOG_HEADERS: ['Время', 'chat_id', 'Кто', 'Режим', 'Код', 'Показ', 'Результат', 'Подробности'],
   TEAM_HEADERS: ['chat_id', 'Имя', 'Ник', 'Роль', 'Добавлен', 'Активен'],
+  ACCESS_HEADERS: ['chat_id', 'Имя', 'Роль', 'Показ', 'Назначил', 'Когда'],
+  ALL_SHOWS: 'все', // в колонке «Показ»: все показы, и будущие тоже
+  KEEP_DAYS: 7,     // столько дней после показа его видят сотрудник и контролёр
   SHEET_HITS: 'Переходы',
   HITS_HEADERS: ['Время', 'Событие', 'Источник', 'Спектакль', 'Показ', 'Сессия', 'Откуда пришёл', 'fbclid', 'Устройство'],
   HITS_PER_SESSION: 40,
@@ -37,12 +46,13 @@ const TK = {
   QR_URL: 'https://quickchart.io/qr?size=600&margin=1&ecLevel=M&text=',
   FOLDER_NAME: 'MYXA · билеты',
   STATUS: { NEW: 'создан', SOLD: 'продан', IN: 'прошёл', VOID: 'аннулирован' },
-  ROLES: { admin: 'админ', staff: 'сотрудник' },
+  ROLES: { admin: 'админ', staff: 'сотрудник', door: 'контролёр' },
+  ROLE_BY_SHOW: 'по показам', // «Роль» в «Билеты · команда» у всех, кроме админов
 };
 
 // индексы колонок (с нуля)
 const TK_T = { code: 0, show: 1, type: 2, price: 3, status: 4, batch: 5, created: 6, sold: 7, soldBy: 8, inAt: 9, inBy: 10, gift: 11 };
-const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11, pricePair: 12, book: 13, tgTpl: 14, closedAt: 15, closedBy: 16, closeH: 17, link: 18, donated: 19 };
+const TK_S = { code: 0, title: 1, date: 2, time: 3, cap: 4, priceReg: 5, priceFam: 6, venue: 7, tpl: 8, priceFam3: 9, addr: 10, age: 11, pricePair: 12, book: 13, tgTpl: 14, closedAt: 15, closedBy: 16, closeH: 17, link: 18, donated: 19, contact: 20 };
 
 // Типы билетов. price — поле показа с ценой; тип без цены у показа не предлагается.
 const TK_TYPES = {
@@ -192,11 +202,11 @@ function tkSetup() {
     commands: [
       { command: 'scan', description: 'Открыть сканер' },
       { command: 'shows', description: 'Показы и продажи' },
-      { command: 'new', description: 'Выпустить билеты (админ)' },
-      { command: 'preview', description: 'Образец билетов по макету (админ)' },
-      { command: 'report', description: 'Отчёт по продажам (админ)' },
-      { command: 'bron', description: 'Брони на показы в студии (админ)' },
-      { command: 'invite', description: 'Пригласить сотрудника (админ)' },
+      { command: 'new', description: 'Выпустить билеты' },
+      { command: 'preview', description: 'Образец билетов по макету' },
+      { command: 'report', description: 'Отчёт по продажам' },
+      { command: 'bron', description: 'Брони' },
+      { command: 'invite', description: 'Пригласить в команду (админ)' },
       { command: 'team', description: 'Команда (админ)' },
       { command: 'help', description: 'Помощь' },
     ],
@@ -255,6 +265,7 @@ function tkEnsureSheets_(ss) {
     [TK.SHEET_TICKETS, TK.TICKETS_HEADERS],
     [TK.SHEET_LOG, TK.LOG_HEADERS],
     [TK.SHEET_TEAM, TK.TEAM_HEADERS],
+    [TK.SHEET_ACCESS, TK.ACCESS_HEADERS],
   ];
   specs.forEach(function (spec) {
     let sh = ss.getSheetByName(spec[0]);
@@ -268,6 +279,7 @@ function tkEnsureSheets_(ss) {
   // Коды билетов храним как текст, чтобы таблица их не переделывала
   ss.getSheetByName(TK.SHEET_TICKETS).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(TK.SHEET_TEAM).getRange('A:A').setNumberFormat('@');
+  ss.getSheetByName(TK.SHEET_ACCESS).getRange('A:D').setNumberFormat('@');
   const shows = ss.getSheetByName(TK.SHEET_SHOWS);
   shows.getRange('A:D').setNumberFormat('@');
   // Лист из прошлой версии: дописываем недостающие заголовки справа (колонки не сдвигаются)
@@ -328,6 +340,7 @@ function tkShows_() {
         link: /^https:\/\//i.test(String(r[TK_S.link] || '').trim()) ? String(r[TK_S.link]).trim() : '',
         donated: Number(String(r[TK_S.donated] || '').replace(/[^\d]/g, '')) || 0,
         donatedSet: !!String(r[TK_S.donated] || '').trim(),
+        contact: String(r[TK_S.contact] || '').trim(), // кому зритель пишет о выкупе; пусто — Анастасия
         tgTpl: String(r[TK_S.tgTpl] || '').trim(),
         closedAt: String(r[TK_S.closedAt] || '').trim(), // «Продажи закрыты»: дата, когда админ закрыл продажи и сверил деньги
         closedBy: String(r[TK_S.closedBy] || '').trim(),
@@ -414,9 +427,115 @@ function tkTeam_() {
   const sh = tkSheet_(TK.SHEET_TEAM);
   const n = sh.getLastRow() - 1;
   if (n < 1) return [];
+  const access = {};
+  tkAccessRows_().forEach(function (a) { (access[a.id] = access[a.id] || {})[a.show] = a.role; });
   return sh.getRange(2, 1, n, TK.TEAM_HEADERS.length).getValues().map(function (r, i) {
-    return { row: i + 2, id: String(r[0]), name: String(r[1]), nick: String(r[2]), role: String(r[3]), active: String(r[5]) !== 'нет' };
+    const id = String(r[0]);
+    return {
+      row: i + 2, id: id, name: String(r[1]), nick: String(r[2]), active: String(r[5]) !== 'нет',
+      role: String(r[3]).trim() === TK.ROLES.admin ? TK.ROLES.admin : TK.ROLE_BY_SHOW, access: access[id] || {},
+    };
   });
+}
+
+/** Назначения из листа «Билеты · доступ»: { id, name, role: 'staff'|'door', show: КОД или '*', by, at }. */
+function tkAccessRows_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName(TK.SHEET_ACCESS);
+  const n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, TK.ACCESS_HEADERS.length).getValues().map(function (r) {
+    const show = String(r[3]).trim();
+    const role = String(r[2]).trim().toLowerCase();
+    return {
+      id: String(r[0]).trim(), name: String(r[1]), by: String(r[4]), at: r[5],
+      role: role === TK.ROLES.staff ? 'staff' : /^контрол[её]р$/.test(role) ? 'door' : '',
+      show: show.toLowerCase() === TK.ALL_SHOWS ? '*' : show.toUpperCase(),
+    };
+  }).filter(function (a) { return a.id && a.role && a.show; });
+}
+
+/**
+ * Записать назначения человека (под блокировкой у вызывающего).
+ * map: { 'КОД' | '*': 'staff' | 'door' } — полный новый набор, прежние строки человека заменяются.
+ */
+function tkSaveAccess_(m, map, by) {
+  const sh = tkSheet_(TK.SHEET_ACCESS);
+  const old = {};
+  const rest = tkAccessRows_().filter(function (a) {
+    if (a.id !== String(m.id)) return true;
+    old[a.show + '|' + a.role] = a;
+    return false;
+  });
+  const rows = rest.concat(Object.keys(map).map(function (show) {
+    return old[show + '|' + map[show]] || { id: String(m.id), name: m.name, role: map[show], show: show, by: by, at: tkNow_() };
+  })).map(function (a) { return [a.id, a.name, TK.ROLES[a.role], a.show === '*' ? TK.ALL_SHOWS : a.show, a.by, a.at]; });
+  const last = sh.getLastRow();
+  if (last > 1) sh.getRange(2, 1, last - 1, TK.ACCESS_HEADERS.length).clearContent();
+  if (rows.length) sh.getRange(2, 1, rows.length, TK.ACCESS_HEADERS.length).setValues(rows);
+}
+
+/** Дата yyyymmdd, сдвинутая на n дней. */
+function tkDayAdd_(ymd, n) {
+  const d = new Date(Date.UTC(Math.floor(ymd / 10000), Math.floor(ymd / 100) % 100 - 1, ymd % 100 + n));
+  return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+}
+
+/**
+ * Роль человека на показе: 'admin' | 'staff' | 'door' | '' (нет доступа).
+ * Назначение на конкретный показ важнее назначения «на все». Через TK.KEEP_DAYS дней после показа доступ пропадает.
+ */
+function tkRoleAt_(m, show) {
+  if (!m || !m.active) return '';
+  if (tkIsAdmin_(m)) return 'admin';
+  const s = show && typeof show === 'object' ? show : tkShow_(show);
+  if (!s) return '';
+  const day = tkShowDay_(s);
+  if (day && day < tkDayAdd_(tkToday_(), -TK.KEEP_DAYS)) return '';
+  const a = m.access || {};
+  return a[s.code.toUpperCase()] || a['*'] || '';
+}
+
+/** Можно ли человеку действие на показе: scan (вход и продажа на входе), sell (предпродажа), gift, book (брони), issue (выпуск), money (все деньги показа). */
+function tkCan_(m, what, show) {
+  const role = tkRoleAt_(m, show);
+  return role === 'admin' || role === 'staff' || (role === 'door' && what === 'scan');
+}
+
+/** Есть ли хоть один показ (или будущие), где человеку можно это действие, — для кнопок меню. */
+function tkCanAny_(m, what) {
+  if (tkIsAdmin_(m)) return true;
+  const a = (m && m.access) || {};
+  const okRole = function (role) { return role === 'staff' || what === 'scan'; };
+  return Object.keys(a).some(function (k) { return okRole(a[k]) && (k === '*' || !!tkRoleAt_(m, k)); });
+}
+
+/** Показы, доступные человеку. */
+function tkShowsOf_(m) {
+  return tkShows_().filter(function (s) { return !!tkRoleAt_(m, s); });
+}
+
+/** Роль словами: «админ», «сотрудник», «контролёр», «сотрудник, контролёр». */
+function tkRoleLabel_(m) {
+  if (tkIsAdmin_(m)) return TK.ROLES.admin;
+  const has = {};
+  Object.keys(m.access || {}).forEach(function (k) { if (k === '*' || tkRoleAt_(m, k)) has[m.access[k]] = 1; });
+  return ['staff', 'door'].filter(function (x) { return has[x]; }).map(function (x) { return TK.ROLES[x]; }).join(', ') || 'показы не назначены';
+}
+
+/** Назначения списком: «сотрудник — все показы и будущие; контролёр — Клаус, 26.12 в 15:00». Прошедшие старше недели не показываем. */
+function tkAccessText_(m) {
+  if (tkIsAdmin_(m)) return TK.ROLES.admin;
+  const a = m.access || {};
+  const out = ['staff', 'door'].map(function (role) {
+    const list = tkShows_().filter(function (s) { return a[s.code.toUpperCase()] === role && tkRoleAt_(m, s); }).map(tkShowLabel_);
+    if (a['*'] === role) list.unshift((Object.keys(a).some(function (k) { return k !== '*' && a[k] !== role; }) ? 'все остальные' : 'все') + ' показы, и будущие');
+    return list.length ? TK.ROLES[role] + ' — ' + list.join('; ') : '';
+  }).filter(Boolean);
+  return out.join('\n   ') || 'показы не назначены';
+}
+
+function tkAdmins_() {
+  return tkTeam_().filter(function (m) { return m.active && tkIsAdmin_(m); });
 }
 
 function tkMember_(chatId) {
@@ -428,11 +547,12 @@ function tkIsAdmin_(m) {
   return !!m && m.role === TK.ROLES.admin;
 }
 
-function tkCreateInvite_(role, by) {
+/** Ссылка-приглашение. role: admin | staff | door; map — назначения { КОД | '*': роль } для staff и door. */
+function tkCreateInvite_(role, by, map) {
   const token = tkRandomCode_() + tkRandomCode_();
   PropertiesService.getScriptProperties().setProperty(
     'TK_INV_' + token,
-    JSON.stringify({ role: role, exp: Date.now() + TK.INVITE_HOURS * 3600e3, by: String(by) })
+    JSON.stringify({ role: role, map: map || {}, exp: Date.now() + TK.INVITE_HOURS * 3600e3, by: String(by) })
   );
   return 'https://t.me/' + PropertiesService.getScriptProperties().getProperty('TK_BOT_USERNAME') + '?start=inv_' + token;
 }
@@ -440,25 +560,31 @@ function tkCreateInvite_(role, by) {
 /** Принять приглашение. Возвращает участника или текст ошибки. */
 function tkAcceptInvite_(token, from) {
   const props = PropertiesService.getScriptProperties();
-  const raw = props.getProperty('TK_INV_' + token);
-  if (!raw) return 'Ссылка-приглашение не найдена или уже использована. Попросите новую.';
-  const inv = JSON.parse(raw);
-  props.deleteProperty('TK_INV_' + token);
-  if (Date.now() > inv.exp) return 'Срок действия ссылки истёк. Попросите новую.';
-  const role = inv.role === 'admin' ? TK.ROLES.admin : TK.ROLES.staff;
-  const sh = tkSheet_(TK.SHEET_TEAM);
-  const name = [from.first_name, from.last_name].filter(Boolean).join(' ');
-  const nick = from.username ? '@' + from.username : '';
-  const existing = tkTeam_().filter(function (m) { return m.id === String(from.id); })[0];
-  const row = [String(from.id), name, nick, role, tkNow_(), 'да'];
-  if (existing) {
+  const lock = tkLock_();
+  lock.waitLock(20000);
+  try {
+    const raw = props.getProperty('TK_INV_' + token);
+    if (!raw) return 'Ссылка-приглашение не найдена или уже использована. Попросите новую.';
+    const inv = JSON.parse(raw);
+    props.deleteProperty('TK_INV_' + token);
+    if (Date.now() > inv.exp) return 'Срок действия ссылки истёк. Попросите новую.';
+    const sh = tkSheet_(TK.SHEET_TEAM);
+    const name = [from.first_name, from.last_name].filter(Boolean).join(' ');
+    const nick = from.username ? '@' + from.username : '';
+    const existing = tkTeam_().filter(function (m) { return m.id === String(from.id); })[0];
     // повышать можно, понижать админа приглашением сотрудника — нет
-    if (existing.role === TK.ROLES.admin && existing.active) row[3] = TK.ROLES.admin;
-    sh.getRange(existing.row, 1, 1, row.length).setValues([row]);
-  } else {
-    sh.appendRow(row);
+    const admin = inv.role === 'admin' || (existing && existing.active && tkIsAdmin_(existing));
+    const row = [String(from.id), name, nick, admin ? TK.ROLES.admin : TK.ROLE_BY_SHOW, tkNow_(), 'да'];
+    if (existing) sh.getRange(existing.row, 1, 1, row.length).setValues([row]);
+    else sh.appendRow(row);
+    if (!admin) {
+      // новое назначение добавляется к прежним; кого убирали из команды — начинает с чистого листа
+      tkSaveAccess_({ id: String(from.id), name: name }, Object.assign({}, existing && existing.active ? existing.access : {}, inv.map || {}), 'приглашение');
+    }
+  } finally {
+    lock.releaseLock();
   }
-  return { id: String(from.id), name: name, nick: nick, role: row[3], active: true };
+  return tkMember_(from.id);
 }
 
 /* ===================== Билеты: поиск, продажа, проход ===================== */
@@ -497,7 +623,7 @@ function tkPersons_(typeLabel) {
 function tkStats_(showCode) {
   const sh = tkSheet_(TK.SHEET_TICKETS);
   const last = sh.getLastRow();
-  const st = { created: 0, soldTickets: 0, soldPersons: 0, giftTickets: 0, giftPersons: 0, donateTickets: 0, donatePersons: 0, inPersons: 0, cash: 0, bySeller: {}, byGiver: {} };
+  const st = { created: 0, byType: {}, soldTickets: 0, soldPersons: 0, giftTickets: 0, giftPersons: 0, donateTickets: 0, donatePersons: 0, inPersons: 0, cash: 0, bySeller: {}, byGiver: {} };
   if (last < 2) return st;
   const c = String(showCode).toUpperCase();
   sh.getRange(2, 1, last - 1, TK.TICKETS_HEADERS.length).getValues().forEach(function (r) {
@@ -523,6 +649,7 @@ function tkStats_(showCode) {
         const price = Number(r[TK_T.price]) || 0;
         st.soldTickets++;
         st.soldPersons += p;
+        st.byType[r[TK_T.type]] = (st.byType[r[TK_T.type]] || 0) + 1;
         st.cash += price;
         st.bySeller[who] = (st.bySeller[who] || 0) + price;
       }
@@ -536,8 +663,17 @@ function tkLog_(member, mode, code, show, result, details) {
   tkSheet_(TK.SHEET_LOG).appendRow([new Date(), String(member.id), member.name, mode, code, show, result, details || '']);
 }
 
+/** Сколько мест на показ ещё можно продать с учётом броней; Infinity — «Мест» у показа не указано. */
+function tkSeatsLeft_(show) {
+  if (!show || !show.cap) return Infinity;
+  const st = tkStats_(show.code);
+  const held = typeof rbHeld_ === 'function' ? rbHeld_(rbBookings_())[show.code.toUpperCase()] || 0 : 0;
+  return show.cap - st.soldPersons - st.giftPersons - held;
+}
+
 /**
- * Обработка одного скана. mode: 'sell' | 'gift' | 'check'. 'gift' — отдать билет бесплатно. showCode — выбранный показ (для контроля).
+ * Обработка одного скана. mode: 'sell' | 'gift' | 'check' | 'door' | 'doorgift'. 'gift' — отдать билет бесплатно,
+ * 'door' — продать на входе и сразу пропустить, 'doorgift' — подарить на входе и сразу пропустить. showCode — выбранный показ (для контроля).
  * Возвращает { level: 'ok'|'warn'|'err', title, sub, ticket?, stats? }.
  */
 function tkScan_(member, mode, showCode, rawText) {
@@ -558,13 +694,23 @@ function tkScan_(member, mode, showCode, rawText) {
     const info = { code: tkPretty_(t.code), show: tkShowLabel_(show) || t.show, type: t.type, persons: tkPersons_(t.type) };
     const sh = tkSheet_(TK.SHEET_TICKETS);
 
+    // права: показ должен быть своим, а предпродажа и подарки — не для контролёра
+    if (!tkCan_(member, 'scan', show || t.show)) {
+      tkLog_(member, mode, code, t.show, 'нет доступа', '');
+      return { level: 'err', title: 'Это не ваш показ', sub: info.show + '. Доступ назначает администратор.' };
+    }
+    if ((mode === 'sell' && !tkCan_(member, 'sell', show)) || (/gift/.test(mode) && !tkCan_(member, 'gift', show))) {
+      tkLog_(member, mode, code, t.show, 'нет прав', '');
+      return { level: 'err', title: mode === 'sell' ? 'Продажа только на входе' : 'Дарить билеты нельзя', sub: 'Вы контролёр на этом показе. Режим «Продажа на входе».', ticket: info };
+    }
+
     if (t.status === TK.STATUS.VOID) {
       tkLog_(member, mode, code, t.show, 'аннулирован', '');
       return { level: 'err', title: 'Билет аннулирован', sub: info.code + ' · ' + info.show, ticket: info };
     }
 
     // продажа на входе: один скан — продан за наличные и сразу прошёл
-    if (mode === 'door') {
+    if (mode === 'door' || mode === 'doorgift') {
       if (!showCode) return { level: 'warn', title: 'Выберите показ', sub: 'Сверху выберите показ, на который пускаете.' };
       if (String(showCode).toUpperCase() !== t.show.toUpperCase()) {
         tkLog_(member, mode, code, t.show, 'другой показ', 'выбран ' + showCode);
@@ -575,7 +721,7 @@ function tkScan_(member, mode, showCode, rawText) {
         return {
           level: 'err', title: 'Уже прошёл',
           sub: 'В ' + tkHm_(t.inAt) + ', пропустил(а) ' + (t.inBy || '—') + '.',
-          ticket: info, stats: tkStatsBrief_(t.show, show),
+          ticket: info, stats: tkStatsBrief_(t.show, show, member),
         };
       }
       const now = new Date();
@@ -586,12 +732,16 @@ function tkScan_(member, mode, showCode, rawText) {
         return { level: 'err', title: 'Продажи закрыты', sub: info.show + ' — продавать на этот показ нельзя.', ticket: info };
       }
       if (t.status === TK.STATUS.NEW) {
+        const full = tkSeatsCheck_(member, show, info, mode);
+        if (full.stop) return full.stop;
+        const gift = mode === 'doorgift';
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.IN);
         sh.getRange(t.row, TK_T.sold + 1, 1, 4).setValues([[now, member.name, now, member.name]]);
-        tkLog_(member, mode, code, t.show, 'продан и прошёл', t.price + ' дин., ' + info.persons + ' чел.');
+        if (gift) sh.getRange(t.row, TK_T.gift + 1).setValue('да');
+        tkLog_(member, mode, code, t.show, gift ? 'подарен и прошёл' : 'продан и прошёл', (gift ? 'бесплатно' : t.price + ' дин.') + ', ' + info.persons + ' чел.');
         return {
-          level: 'ok', title: 'Продан · ' + tkMoney_(t.price) + ' дин. · проходите',
-          sub: info.show + fam, ticket: info, stats: tkStatsBrief_(t.show, show),
+          level: 'ok', title: (gift ? '🎁 Подарен' : 'Продан · ' + tkMoney_(t.price) + ' дин.') + ' · проходите',
+          sub: info.show + fam + full.note, ticket: info, stats: tkStatsBrief_(t.show, show, member),
         };
       }
       // продан или подарен заранее — просто пропускаем
@@ -601,7 +751,7 @@ function tkScan_(member, mode, showCode, rawText) {
       return {
         level: 'ok', title: 'Проходите' + fam,
         sub: (t.gift ? '🎁 подарок' : donate ? 'Вход за донат' : 'Уже был продан, денег не берите') + ' · ' + info.show,
-        ticket: info, stats: tkStatsBrief_(t.show, show),
+        ticket: info, stats: tkStatsBrief_(t.show, show, member),
       };
     }
 
@@ -611,19 +761,21 @@ function tkScan_(member, mode, showCode, rawText) {
         if (tkIsDonate_(t.type)) {
           return {
             level: 'warn', title: 'Это запись за донат', sub: 'Продавать не нужно. На входе — режим «Контроль».' + (t.status === TK.STATUS.IN ? ' Уже прошёл на вход.' : ''),
-            ticket: info, stats: tkStatsBrief_(t.show, show),
+            ticket: info, stats: tkStatsBrief_(t.show, show, member),
           };
         }
         return {
           level: 'warn', title: t.gift ? 'Уже подарен' : 'Уже продан',
           sub: (t.gift ? 'Подарил(а) ' : 'Продал(а) ') + (t.soldBy || '—') + ' в ' + tkHm_(t.sold) + (t.status === TK.STATUS.IN ? '. Уже прошёл на вход.' : '.'),
-          ticket: info, stats: tkStatsBrief_(t.show, show),
+          ticket: info, stats: tkStatsBrief_(t.show, show, member),
         };
       }
       if (show && show.closed) {
         tkLog_(member, mode, code, t.show, 'продажи закрыты', '');
         return { level: 'err', title: 'Продажи закрыты', sub: info.show + ' — продавать и дарить на этот показ нельзя.', ticket: info };
       }
+      const full = tkSeatsCheck_(member, show, info, mode);
+      if (full.stop) return full.stop;
       const gift = mode === 'gift';
       sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
       sh.getRange(t.row, TK_T.sold + 1, 1, 2).setValues([[new Date(), member.name]]);
@@ -631,7 +783,7 @@ function tkScan_(member, mode, showCode, rawText) {
       tkLog_(member, mode, code, t.show, gift ? 'подарен' : 'продан', gift ? 'бесплатно' : t.price + ' дин.');
       return {
         level: 'ok', title: gift ? '🎁 Подарен · бесплатно' : 'Продан · ' + tkMoney_(t.price) + ' дин.',
-        sub: info.show + ' · ' + t.type, ticket: info, stats: tkStatsBrief_(t.show, show),
+        sub: info.show + ' · ' + t.type + full.note, ticket: info, stats: tkStatsBrief_(t.show, show, member),
       };
     }
 
@@ -642,14 +794,14 @@ function tkScan_(member, mode, showCode, rawText) {
     }
     if (t.status === TK.STATUS.NEW) {
       tkLog_(member, mode, code, t.show, 'не продан', '');
-      return { level: 'err', title: 'Билет не продан', sub: 'Сначала продайте или подарите его (режим «Продажа» или «Подарок»).', ticket: info };
+      return { level: 'err', title: 'Билет не продан', sub: 'Продать и сразу пропустить — режим «Продажа на входе».', ticket: info };
     }
     if (t.status === TK.STATUS.IN) {
       tkLog_(member, mode, code, t.show, 'повтор', '');
       return {
         level: 'err', title: 'Уже прошёл',
         sub: 'В ' + tkHm_(t.inAt) + ', пропустил(а) ' + (t.inBy || '—') + '.',
-        ticket: info, stats: tkStatsBrief_(t.show, show),
+        ticket: info, stats: tkStatsBrief_(t.show, show, member),
       };
     }
     sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.IN);
@@ -657,17 +809,31 @@ function tkScan_(member, mode, showCode, rawText) {
     tkLog_(member, mode, code, t.show, 'прошёл', info.persons + ' чел.');
     return {
       level: 'ok', title: 'Проходите' + (tkGroup_(info) ? ' · ' + tkGroup_(info) : ''),
-      sub: info.show + (t.gift ? ' · 🎁 подарок' : ''), ticket: info, stats: tkStatsBrief_(t.show, show),
+      sub: info.show + (t.gift ? ' · 🎁 подарок' : ''), ticket: info, stats: tkStatsBrief_(t.show, show, member),
     };
   } finally {
     lock.releaseLock();
   }
 }
 
-function tkStatsBrief_(showCode, show) {
+/** Хватает ли мест на этот билет. Возвращает { stop } — отказ, или { note } — приписку для админа, который продаёт сверх мест. */
+function tkSeatsCheck_(member, show, info, mode) {
+  const left = tkSeatsLeft_(show);
+  if (left >= info.persons) return { note: '' };
+  const text = left > 0 ? 'свободно ' + left + ', а билет на ' + info.persons : 'все ' + show.cap + ' заняты';
+  if (tkIsAdmin_(member)) return { note: ' · ⚠️ сверх мест: ' + text };
+  tkLog_(member, mode, info.code.replace('-', ''), show.code, 'мест нет', text);
+  return { stop: { level: 'err', title: 'Мест не хватает', sub: 'На показ ' + info.show + ' ' + text + '. Решает администратор.', ticket: info } };
+}
+
+function tkStatsBrief_(showCode, show, member) {
   const st = tkStats_(showCode);
+  const own = !!member && !tkCan_(member, 'money', show || showCode); // контролёр видит только свои наличные
   // soldPersons — все занятые места (проданные и подаренные), giftPersons — из них подаренные
-  return { soldPersons: st.soldPersons + st.giftPersons, giftPersons: st.giftPersons, inPersons: st.inPersons, cap: show ? show.cap : 0, cash: st.cash };
+  return {
+    soldPersons: st.soldPersons + st.giftPersons, giftPersons: st.giftPersons, inPersons: st.inPersons, cap: show ? show.cap : 0,
+    cash: own ? st.bySeller[member.name] || 0 : st.cash, own: own,
+  };
 }
 
 /** Отменить своё последнее действие (продажу или проход) за последние TK.UNDO_MINUTES минут. */
@@ -689,13 +855,13 @@ function tkUndo_(member) {
       if (when < limit) break;
       const result = String(r[6]);
       if (result === 'отменено') break; // последнее действие уже отменено
-      if (result !== 'продан' && result !== 'подарен' && result !== 'прошёл' && result !== 'продан и прошёл') continue;
+      if (['продан', 'подарен', 'прошёл', 'продан и прошёл', 'подарен и прошёл'].indexOf(result) < 0) continue;
       const t = tkFindTicket_(String(r[4]));
       if (!t) break;
       const sh = tkSheet_(TK.SHEET_TICKETS);
-      if (result === 'продан и прошёл' && t.status === TK.STATUS.IN) {
+      if (/ и прошёл$/.test(result) && t.status === TK.STATUS.IN) {
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.NEW);
-        sh.getRange(t.row, TK_T.sold + 1, 1, 4).setValues([['', '', '', '']]);
+        sh.getRange(t.row, TK_T.sold + 1, 1, 5).setValues([['', '', '', '', '']]);
       } else if (result === 'прошёл' && t.status === TK.STATUS.IN) {
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
         sh.getRange(t.row, TK_T.inAt + 1, 1, 2).setValues([['', '']]);
@@ -710,7 +876,7 @@ function tkUndo_(member) {
       tkLog_(member, 'отмена', t.code, t.show, 'отменено', result);
       return {
         level: 'ok', title: result === 'продан' ? 'Продажа отменена' : result === 'подарен' ? 'Подарок отменён'
-          : result === 'продан и прошёл' ? 'Продажа и проход отменены' : 'Проход отменён',
+          : result === 'продан и прошёл' ? 'Продажа и проход отменены' : result === 'подарен и прошёл' ? 'Подарок и проход отменены' : 'Проход отменён',
         sub: tkPretty_(t.code) + ' · ' + tkShowLabel_(tkShow_(t.show)),
       };
     }
@@ -740,14 +906,14 @@ function tkApi_(e) {
   try {
     switch (req.action) {
       case 'init':
-        return tkJson_({ ok: true, me: { name: member.name, role: member.role }, shows: tkApiShows_(), today: tkToday_() });
+        return tkJson_({ ok: true, me: { name: member.name, role: tkRoleLabel_(member) }, shows: tkApiShows_(member, 1), today: tkToday_() });
       case 'scan':
-        return tkJson_({ ok: true, result: tkScan_(member, ['check', 'gift', 'door'].indexOf(req.mode) >= 0 ? req.mode : 'sell',req.show || '', req.code) });
+        return tkJson_({ ok: true, result: tkScan_(member, ['check', 'gift', 'door', 'doorgift'].indexOf(req.mode) >= 0 ? req.mode : 'sell',req.show || '', req.code) });
       case 'undo':
         return tkJson_({ ok: true, result: tkUndo_(member) });
       case 'stats': {
         const show = tkShow_(req.show);
-        return tkJson_({ ok: true, stats: show ? tkStatsBrief_(show.code, show) : null });
+        return tkJson_({ ok: true, stats: show && tkCan_(member, 'scan', show) ? tkStatsBrief_(show.code, show, member) : null });
       }
       default:
         return tkJson_({ ok: false, error: 'unknown_action' });
@@ -758,11 +924,17 @@ function tkApi_(e) {
   }
 }
 
-function tkApiShows_() {
-  const today = tkToday_();
-  return tkShows_()
-    .map(function (s) { return { code: s.code, label: tkShowLabel_(s) + (s.closed ? ' · 🔒' : ''), day: tkShowDay_(s), cap: s.cap, closed: s.closed }; })
-    .filter(function (s) { return !s.day || s.day >= today - 1; })
+/** Показы человека по порядку; back — сколько прошедших дней показывать. */
+function tkApiShows_(member, back) {
+  const from = tkDayAdd_(tkToday_(), -(back === undefined ? 1 : back));
+  return tkShowsOf_(member)
+    .map(function (s) {
+      return {
+        code: s.code, label: tkShowLabel_(s) + (s.closed ? ' · 🔒' : ''), day: tkShowDay_(s), cap: s.cap, closed: s.closed,
+        role: tkRoleAt_(member, s), sell: tkCan_(member, 'sell', s), gift: tkCan_(member, 'gift', s),
+      };
+    })
+    .filter(function (s) { return !s.day || s.day >= from; })
     .sort(function (a, b) { return a.day - b.day || (a.label < b.label ? -1 : 1); });
 }
 
@@ -854,10 +1026,11 @@ const TK_MENU = {
 };
 
 function tkMenuKeyboard_(member) {
-  const booker = typeof rbIsBooker_ === 'function' && rbIsBooker_(member);
+  const book = tkCanAny_(member, 'book');
+  const issue = tkCanAny_(member, 'issue');
   const rows = tkIsAdmin_(member)
     ? [['📷 Сканер', '📋 Показы', '🎫 Брони'], ['🖨 Выпустить', '🧪 Образец'], ['📊 Отчёт', '🚫 Аннулировать'], ['👥 Команда', '➕ Пригласить', '❓ Помощь']]
-    : booker ? [['📷 Сканер', '📋 Показы', '🎫 Брони'], ['❓ Помощь']] : [['📷 Сканер', '📋 Показы'], ['❓ Помощь']];
+    : [['📷 Сканер', '📋 Показы'].concat(book ? ['🎫 Брони'] : []), (issue ? ['🖨 Выпустить'] : []).concat(['📊 Отчёт', '❓ Помощь'])];
   return {
     keyboard: rows.map(function (r) { return r.map(function (t) { return { text: t }; }); }),
     resize_keyboard: true, is_persistent: true,
@@ -884,7 +1057,7 @@ function tkHandleUpdate_(update) {
     const res = tkAcceptInvite_(inv[1], m.from);
     if (typeof res === 'string') return tkSend_(chatId, '⚠️ ' + res);
     return tkSend_(chatId,
-      '👋 ' + tkEsc_(res.name) + ', вы в команде билетов Studio MYXA как <b>' + res.role + '</b>.\n\n' + tkHelpText_(res),
+      '👋 ' + tkEsc_(res.name) + ', вы в команде билетов Studio MYXA.\n<b>Ваш доступ:</b> ' + tkEsc_(tkAccessText_(res)) + '.\n\n' + tkHelpText_(res),
       tkMenuKeyboard_(res));
   }
 
@@ -930,24 +1103,25 @@ function tkHandleUpdate_(update) {
       return tkSend_(chatId, kb ? 'Сканер билетов:' : '⚠️ Страница сканера ещё не подключена (TK_SCANNER_URL).', kb);
     }
     case 'shows':
-      return tkSend_(chatId, tkShowsText_());
+      return tkSend_(chatId, tkShowsText_(member));
     case 'report':
-      if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Отчёт доступен администраторам.');
+      if (!tkIsAdmin_(member)) return tkSend_(chatId, tkMyReportText_(member), tkMenuKeyboard_(member));
       return tkSend_(chatId, tkReportText_(), tkReportKeyboard_());
     case 'bron':
-      if (!rbIsBooker_(member)) return tkSend_(chatId, 'Брони ведут Константин и Настя.');
-      return tkSend_(chatId, rbSummaryText_());
+      if (!tkCanAny_(member, 'book')) return tkSend_(chatId, 'На ваших показах брони ведут другие.');
+      return tkSend_(chatId, rbSummaryText_(member));
     case 'new':
     case 'preview':
-      if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Выпускать билеты могут администраторы.');
-      return tkAskShow_(chatId, cmd === 'new' ? 'n' : 'p');
+      if (!tkCanAny_(member, 'issue')) return tkSend_(chatId, 'Выпускать билеты могут администраторы и сотрудники показа.');
+      return tkAskShow_(chatId, cmd === 'new' ? 'n' : 'p', member);
     case 'invite':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Приглашать могут администраторы.');
       return tkSend_(chatId, 'Кого пригласить?', {
-        inline_keyboard: [[
-          { text: '🎟 Сотрудника (продажа и вход)', callback_data: 'inv|staff' },
-          { text: '🔑 Администратора', callback_data: 'inv|admin' },
-        ]],
+        inline_keyboard: [
+          [{ text: '🎟 Сотрудника — продажи, брони, вход', callback_data: 'inv|staff' }],
+          [{ text: '🚪 Контролёра — вход и продажа на входе', callback_data: 'inv|door' }],
+          [{ text: '🔑 Администратора — всё', callback_data: 'inv|admin' }],
+        ],
       });
     case 'team':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Список команды доступен администраторам.');
@@ -967,37 +1141,65 @@ function tkHandleUpdate_(update) {
 }
 
 function tkHelpText_(m) {
+  const admin = tkIsAdmin_(m);
+  if (!admin && !tkCanAny_(m, 'scan')) return 'Показы вам пока не назначены. Когда администратор назначит, я напишу сюда.';
+  const sell = tkCanAny_(m, 'sell');
   let s = '<b>Как работать</b>\nВсё есть на кнопках внизу экрана; команды через «/» тоже работают.\n\n' +
     '📷 Сканер (/scan) — открыть сканер. Вверху выберите режим:\n' +
-    '• <b>Продажа</b> — сканируйте билет, который отдаёте за наличные;\n' +
-    '• <b>Подарок</b> — билет, который отдаёте бесплатно: место занято, в кассу не идёт;\n' +
+    (sell ? '• <b>Продажа</b> — сканируйте билет, который отдаёте за наличные;\n' +
+      '• <b>Подарок</b> — билет, который отдаёте бесплатно: место занято, в кассу не идёт;\n' : '') +
     '• <b>Контроль</b> — выберите показ и сканируйте билеты на входе;\n' +
     '• <b>Продажа на входе</b> — выберите показ: один скан — билет продан за наличные и человек сразу проходит ' +
-    '(уже проданный или подаренный билет просто пропускается).\n' +
+    '(уже проданный или подаренный билет просто пропускается).' + (sell ? ' Переключатель «Подарить» — то же самое, но бесплатно.' : '') + '\n' +
     'Ошиблись — кнопка «Отменить последнее» в сканере (' + TK.UNDO_MINUTES + ' минут).\n\n' +
-    '📋 Показы (/shows) — показы и сколько продано.';
-  if (tkIsAdmin_(m)) {
-    s += '\n\n<b>Для администратора</b>\n' +
-      '🖨 Выпустить (/new) — билеты в PDF для печати\n' +
-      '🧪 Образец (/preview) — пробный лист по макету, без выпуска\n' +
-      '📊 Отчёт (/report) — наличные: открытые продажи по продавцам и всего; под отчётом — «🔒 Закрыть» продажи по показу\n' +
-      '🎫 Брони (/bron) — брони на показы в студии: продано, ждут оплаты, свободно\n' +
-      '🚫 Аннулировать (/void) — потерянный билет\n' +
-      '➕ Пригласить (/invite) · 👥 Команда (/team)';
+    '📋 Показы (/shows) — ' + (admin ? 'показы' : 'ваши показы') + ' и сколько продано.';
+  if (!admin) {
+    s += '\n📊 Отчёт (/report) — ' + (sell ? 'продажи и наличные по вашим показам' : 'продажи и ваши наличные') + '.' +
+      (sell ? '\n🎫 Брони (/bron) — кто ждёт выкупа. О новых бронях напишу сам, выкуп отмечайте кнопкой под сообщением.\n🖨 Выпустить (/new) — билеты в PDF для печати, пока есть свободные места.' : '') +
+      '\nПрошедший показ видно ещё ' + TK.KEEP_DAYS + ' дней.';
+    return s;
   }
-  return s;
+  return s + '\n\n<b>Для администратора</b>\n' +
+    '🖨 Выпустить (/new) — билеты в PDF для печати\n' +
+    '🧪 Образец (/preview) — пробный лист по макету, без выпуска\n' +
+    '📊 Отчёт (/report) — наличные: открытые продажи по продавцам и всего; под отчётом — «🔒 Закрыть» продажи по показу\n' +
+    '🎫 Брони (/bron) — брони и записи: продано, ждут оплаты, свободно\n' +
+    '🚫 Аннулировать (/void) — потерянный билет\n' +
+    '➕ Пригласить (/invite) — ссылка сразу с ролью и показами\n' +
+    '👥 Команда (/team) — кто на каких показах, поменять доступ, убрать';
 }
 
-function tkShowsText_() {
-  const shows = tkApiShows_();
-  if (!shows.length) return 'Ближайших показов нет. Добавьте их на лист «Показы».';
-  return '<b>Показы</b>\n' + shows.map(function (s) {
+function tkShowsText_(member) {
+  const shows = tkApiShows_(member, tkIsAdmin_(member) ? 1 : TK.KEEP_DAYS);
+  if (!shows.length) return tkIsAdmin_(member) ? 'Ближайших показов нет. Добавьте их на лист «Показы».' : 'Показы вам пока не назначены.';
+  return '<b>' + (tkIsAdmin_(member) ? 'Показы' : 'Ваши показы') + '</b>\n' + shows.map(function (s) {
     const st = tkStats_(s.code);
-    return '\n<b>' + tkEsc_(s.label) + '</b> <code>' + s.code + '</code>\n' +
+    return '\n<b>' + tkEsc_(s.label) + '</b> <code>' + s.code + '</code>\n' + (s.role === 'admin' ? '' : 'Вы ' + TK.ROLES[s.role] + '. ') +
       (st.donatePersons ? 'Записано мест: ' : 'Продано мест: ') + st.soldPersons + (st.giftPersons ? ' + подарено ' + st.giftPersons : '') +
       (s.cap ? ' из ' + s.cap : '') + ' · прошло: ' + st.inPersons +
       ' · выпущено билетов: ' + st.created;
   }).join('\n');
+}
+
+/** Отчёт сотрудника и контролёра: только свои показы. Контролёр видит продажи в билетах и свои наличные. */
+function tkMyReportText_(member) {
+  const shows = tkApiShows_(member, TK.KEEP_DAYS);
+  if (!shows.length) return 'Показы вам пока не назначены.';
+  let mine = 0;
+  const lines = shows.map(function (s) {
+    const st = tkStats_(s.code);
+    const own = st.bySeller[member.name] || 0;
+    if (!s.closed) mine += own;
+    const types = Object.keys(st.byType).map(function (k) { return k + ' — ' + st.byType[k]; }).join(', ');
+    return '\n<b>' + tkEsc_(s.label) + '</b>\n' +
+      (st.donateTickets ? 'за донат, записано: ' + st.donateTickets + ' (' + st.donatePersons + ' мест)\n' : '') +
+      'продано: ' + (st.soldTickets - st.donateTickets) + ' бил. (' + (st.soldPersons - st.donatePersons) + ' мест)' + (types ? ': ' + tkEsc_(types) : '') +
+      (st.giftTickets ? '\nподарено: ' + st.giftTickets + ' (' + st.giftPersons + ' мест)' : '') +
+      '\nпришло: ' + st.inPersons + (s.cap ? ' · зал ' + s.cap : '') +
+      (tkCan_(member, 'money', s.code) ? '\nналичными: ' + tkCashLine_(st) : '') +
+      (s.closed ? '\n🔒 продажи закрыты, деньги сданы' : own || s.role === 'door' ? '\nу вас наличными: ' + tkMoney_(own) + ' дин.' : '');
+  });
+  return '<b>Ваши показы</b>\n' + lines.join('\n') + '\n\n<b>💵 У вас на руках: ' + tkMoney_(mine) + ' дин.</b>';
 }
 
 /**
@@ -1073,7 +1275,7 @@ function tkReportKeyboard_() {
         return;
       }
       if (s.kind === 'donate' && !s.donatedSet) rows.push([{ text: '💛 Записать донаты: ' + label, callback_data: 'don|' + s.code }]);
-      if (!tkShowDay_(s) || tkShowDay_(s) >= today - 1) {
+      if (!tkShowDay_(s) || tkShowDay_(s) >= tkDayAdd_(today, -1)) {
         rows.push([{ text: '🔓 Открыть снова: ' + label, callback_data: 'op|' + s.code }]);
       }
     });
@@ -1139,7 +1341,7 @@ function tkRemindClose_() {
   const today = Number(Utilities.formatDate(now, TK.TZ, 'yyyyMMdd'));
   const props = PropertiesService.getScriptProperties();
   const done = String(props.getProperty('TK_CLOSE_REMINDED') || '').split(',').filter(Boolean);
-  const admins = tkTeam_().filter(function (m) { return m.active && tkIsAdmin_(m); });
+  const admins = tkAdmins_();
   tkShows_().forEach(function (s) {
     const day = tkShowDay_(s);
     if (s.closed || !day || day >= today || done.indexOf(s.code) >= 0) return;
@@ -1156,22 +1358,136 @@ function tkRemindClose_() {
   props.setProperty('TK_CLOSE_REMINDED', done.slice(-200).join(','));
 }
 
-function tkAskShow_(chatId, kind) {
-  const shows = tkApiShows_().filter(function (s) { return kind !== 'n' || !s.closed; });
+function tkAskShow_(chatId, kind, member) {
+  const shows = tkApiShows_(member, 1).filter(function (s) { return tkCan_(member, 'issue', s.code) && (kind !== 'n' || !s.closed); });
   if (!shows.length) return tkSend_(chatId, 'Нет ближайших показов. Добавьте их на лист «Показы».');
   return tkSend_(chatId, kind === 'n' ? '🖨 На какой показ выпустить билеты?' : '🧪 Образец для какого показа?', {
     inline_keyboard: shows.map(function (s) { return [{ text: s.label, callback_data: kind + '|' + s.code }]; }),
   });
 }
 
-function tkSendTeam_(chatId) {
+/** Список команды; mid — переписать это сообщение вместо нового. */
+function tkSendTeam_(chatId, mid) {
   const team = tkTeam_().filter(function (m) { return m.active; });
   if (!team.length) return tkSend_(chatId, 'В команде пока никого.');
-  return tkSend_(chatId, '<b>Команда</b>\n' + team.map(function (m) {
-    return '• ' + tkEsc_(m.name) + (m.nick ? ' ' + tkEsc_(m.nick) : '') + ' — ' + m.role;
-  }).join('\n'), {
-    inline_keyboard: team.map(function (m) { return [{ text: '✖ Убрать: ' + m.name, callback_data: 'rm|' + m.id }]; }),
+  const text = '<b>Команда</b>\n' + team.map(function (m) {
+    return '\n• <b>' + tkEsc_(m.name) + '</b>' + (m.nick ? ' ' + tkEsc_(m.nick) : '') + '\n   ' + tkEsc_(tkAccessText_(m));
+  }).join('\n') + '\n\nНажмите на человека, чтобы поменять доступ.';
+  const kb = { inline_keyboard: team.map(function (m) { return [{ text: '👤 ' + m.name, callback_data: 'tm|' + m.id }]; }) };
+  return mid ? tkEdit_(chatId, mid, text, kb) : tkSend_(chatId, text, kb);
+}
+
+/** Карточка человека: доступ и кнопки. */
+function tkMemberCard_(chatId, mid, m, me) {
+  const rows = [];
+  if (tkIsAdmin_(m)) {
+    if (m.id !== me.id) rows.push([{ text: '⬇️ Снять права админа', callback_data: 'tmd|' + m.id }]);
+  } else {
+    rows.push([{ text: '🎟 Сотрудник: выбрать показы', callback_data: 'tme|' + m.id + '|staff' }]);
+    rows.push([{ text: '🚪 Контролёр: выбрать показы', callback_data: 'tme|' + m.id + '|door' }]);
+    rows.push([{ text: '🔑 Сделать админом', callback_data: 'tma|' + m.id }]);
+  }
+  if (m.id !== me.id) rows.push([{ text: '✖ Убрать из команды', callback_data: 'rm|' + m.id }]);
+  rows.push([{ text: '← Команда', callback_data: 'tml' }]);
+  return tkEdit_(chatId, mid, '👤 <b>' + tkEsc_(m.name) + '</b>' + (m.nick ? ' ' + tkEsc_(m.nick) : '') + '\n' + tkEsc_(tkAccessText_(m)), { inline_keyboard: rows });
+}
+
+/* ----- выбор показов: для приглашения и для смены доступа ----- */
+
+/** Выбор хранится в кэше: { target: id или '' (приглашение), role, shows: [коды], all }. */
+function tkPick_(chatId, value) {
+  const c = CacheService.getScriptCache();
+  const k = 'tk_pick_' + chatId;
+  if (value) c.put(k, JSON.stringify(value), 1800);
+  if (value === null) c.remove(k);
+  const raw = value === undefined ? c.get(k) : null;
+  return raw ? JSON.parse(raw) : value;
+}
+
+/** Показы, которые можно назначать: сегодняшние и будущие. */
+function tkPickShows_() {
+  return tkShows_().filter(function (s) { return !tkShowDay_(s) || tkShowDay_(s) >= tkToday_(); })
+    .sort(function (a, b) { return tkShowDay_(a) - tkShowDay_(b) || (a.time < b.time ? -1 : 1); }).slice(0, 40);
+}
+
+function tkSendPick_(chatId, mid, st) {
+  const m = st.target ? tkTeam_().filter(function (x) { return x.id === st.target; })[0] : null;
+  const rows = tkPickShows_().map(function (s) {
+    const other = m && m.access[s.code.toUpperCase()] && m.access[s.code.toUpperCase()] !== st.role ? ' (сейчас ' + TK.ROLES[m.access[s.code.toUpperCase()]] + ')' : '';
+    return [{ text: (st.all || st.shows.indexOf(s.code) >= 0 ? '✅ ' : '⬜ ') + tkShortDate_(s.date) + ' ' + s.time + ' · ' + s.title + other, callback_data: 'acs|' + s.code }];
   });
+  rows.push([{ text: (st.all ? '✅ ' : '⬜ ') + 'Все показы, и будущие', callback_data: 'aca' }]);
+  rows.push([{ text: 'Готово', callback_data: 'acok' }, { text: 'Отмена', callback_data: 'acno' }]);
+  return tkEdit_(chatId, mid, (st.role === 'door' ? '🚪' : '🎟') + ' <b>' + (m ? tkEsc_(m.name) + ' — ' : 'Приглашение: ') + TK.ROLES[st.role] + '</b>\nНа какие показы? Отметьте и нажмите «Готово».', { inline_keyboard: rows });
+}
+
+/** Новые назначения человека после выбора: выбранные показы получают роль, снятые её теряют, остальное не трогаем. */
+function tkPickMap_(access, st) {
+  const map = Object.assign({}, access);
+  tkPickShows_().forEach(function (s) {
+    const c = s.code.toUpperCase();
+    if (map[c] === st.role) delete map[c];
+  });
+  if (st.all) map['*'] = st.role;
+  else {
+    if (map['*'] === st.role) delete map['*'];
+    st.shows.forEach(function (c) { map[c.toUpperCase()] = st.role; });
+  }
+  return map;
+}
+
+function tkPickCallback_(chatId, mid, parts, member, answer) {
+  const st = tkPick_(chatId);
+  if (!st) {
+    answer('Выбор устарел, начните заново');
+    return tkEdit_(chatId, mid, 'Выбор устарел. Начните заново: 👥 Команда или ➕ Пригласить.');
+  }
+  if (parts[0] === 'acno') {
+    answer();
+    tkPick_(chatId, null);
+    return tkEdit_(chatId, mid, 'Ничего не поменял.');
+  }
+  if (parts[0] === 'aca') { st.all = !st.all; st.shows = []; }
+  if (parts[0] === 'acs') {
+    const i = st.shows.indexOf(parts[1]);
+    if (st.all) { st.all = false; st.shows = [parts[1]]; } else if (i >= 0) st.shows.splice(i, 1); else st.shows.push(parts[1]);
+  }
+  if (parts[0] !== 'acok') {
+    answer();
+    tkPick_(chatId, st);
+    return tkSendPick_(chatId, mid, st);
+  }
+  if (!st.target) {
+    if (!st.all && !st.shows.length) return answer('Отметьте хотя бы один показ');
+    answer();
+    tkPick_(chatId, null);
+    const map = tkPickMap_({}, st);
+    const link = tkCreateInvite_(st.role, member.id, map);
+    return tkEdit_(chatId, mid, (st.role === 'door' ? '🚪' : '🎟') + ' Приглашение (одноразовое, ' + TK.INVITE_HOURS + ' часов).\n' +
+      tkEsc_(tkAccessText_({ active: true, role: TK.ROLE_BY_SHOW, access: map })) + '\n\nПерешлите человеку:\n' + link);
+  }
+  const lock = tkLock_();
+  lock.waitLock(20000);
+  let m;
+  try {
+    m = tkTeam_().filter(function (x) { return x.id === st.target && x.active; })[0];
+    if (m && !tkIsAdmin_(m)) tkSaveAccess_(m, tkPickMap_(m.access, st), member.name);
+  } finally {
+    lock.releaseLock();
+  }
+  tkPick_(chatId, null);
+  if (!m) return answer('Человека уже нет в команде');
+  answer('Сохранил');
+  return tkAccessChanged_(chatId, mid, st.target, member);
+}
+
+/** После смены доступа: журнал, сообщение человеку с новым меню и обновлённая карточка. */
+function tkAccessChanged_(chatId, mid, id, by) {
+  const m = tkMember_(id);
+  if (!m) return;
+  tkLog_(by, 'доступ', '', '', 'изменён', m.name + ': ' + tkAccessText_(m).replace(/\n\s*/g, '; '));
+  tkSend_(m.id, '👤 <b>Ваш доступ:</b> ' + tkEsc_(tkAccessText_(m)) + '.\n\n' + tkHelpText_(m), tkMenuKeyboard_(m));
+  return tkMemberCard_(chatId, mid, m, by);
 }
 
 function tkVoid_(chatId, member, code) {
@@ -1200,8 +1516,7 @@ function tkHandleCallback_(q) {
   const admin = tkIsAdmin_(member);
   switch (parts[0]) {
     case 'rb': // кнопки под сообщениями о бронях
-      if (!rbIsBooker_(member)) return answer('Брони ведут Константин и Настя');
-      return rbStaffCallback_(q, member, parts, answer);
+      return rbStaffCallback_(q, member, parts, answer); // право на показ проверяет сама
     case 'cl': // закрыть продажи → подтверждение
     case 'clx': // подтверждено
     case 'op': { // открыть снова
@@ -1252,9 +1567,9 @@ function tkHandleCallback_(q) {
       return tkEdit_(chatId, mid, 'Продажи не закрыты.');
     case 'n': // показ выбран → тип
     case 'p': {
-      if (!admin) return answer('Только для администраторов');
       const show = tkShow_(parts[1]);
       if (!show) return answer('Показ не найден');
+      if (!tkCan_(member, 'issue', show)) return answer('Это не ваш показ');
       if (parts[0] === 'n' && show.closed) return answer('Продажи на этот показ закрыты');
       answer();
       if (parts[0] === 'p') {
@@ -1269,10 +1584,10 @@ function tkHandleCallback_(q) {
       });
     }
     case 'nt': { // тип выбран → количество
-      if (!admin) return answer('Только для администраторов');
       const show = tkShow_(parts[1]);
       const type = TK_TYPES[parts[2]] ? parts[2] : 'regular';
       if (!show) return answer('Показ не найден');
+      if (!tkCan_(member, 'issue', show)) return answer('Это не ваш показ');
       answer();
       const per = tkPerPageHint_(show);
       tkSetState_(chatId, { await: 'count', show: show.code, type: type });
@@ -1284,7 +1599,7 @@ function tkHandleCallback_(q) {
         });
     }
     case 'nc': { // количество выбрано
-      if (!admin) return answer('Только для администраторов');
+      if (!tkCan_(member, 'issue', parts[1])) return answer('Это не ваш показ');
       answer();
       tkClearState_(chatId);
       if (mid) tkEdit_(chatId, mid, '🖨 Принято.');
@@ -1293,20 +1608,61 @@ function tkHandleCallback_(q) {
     case 'inv': {
       if (!admin) return answer('Только для администраторов');
       answer();
-      const role = parts[1] === 'admin' ? 'admin' : 'staff';
-      const link = tkCreateInvite_(role, member.id);
-      return tkEdit_(chatId, mid,
-        (role === 'admin' ? '🔑 Приглашение администратора' : '🎟 Приглашение сотрудника') +
-        ' (одноразовое, ' + TK.INVITE_HOURS + ' часа). Перешлите человеку:\n\n' + link);
+      if (parts[1] !== 'admin') { // сотрудник или контролёр → выбрать показы
+        const st = { target: '', role: parts[1] === 'door' ? 'door' : 'staff', shows: [], all: false };
+        tkPick_(chatId, st);
+        return tkSendPick_(chatId, mid, st);
+      }
+      return tkEdit_(chatId, mid, '🔑 Приглашение администратора (одноразовое, ' + TK.INVITE_HOURS + ' часов). Перешлите человеку:\n\n' + tkCreateInvite_('admin', member.id));
     }
-    case 'rm': {
+    case 'acs': case 'aca': case 'acok': case 'acno':
       if (!admin) return answer('Только для администраторов');
-      if (parts[1] === String(member.id)) return answer('Себя убрать нельзя');
-      const m = tkTeam_().filter(function (x) { return x.id === parts[1]; })[0];
-      if (!m) return answer('Не найден');
-      tkSheet_(TK.SHEET_TEAM).getRange(m.row, 6).setValue('нет');
-      answer('Убрали: ' + m.name);
-      return tkSendTeam_(chatId);
+      return tkPickCallback_(chatId, mid, parts, member, answer);
+    case 'tml':
+      if (!admin) return answer('Только для администраторов');
+      answer();
+      return tkSendTeam_(chatId, mid);
+    case 'tm': case 'tme': case 'tma': case 'tmax': case 'tmd': case 'tmdx': case 'rm': case 'rmx': {
+      if (!admin) return answer('Только для администраторов');
+      const act = parts[0];
+      const m = tkTeam_().filter(function (x) { return x.id === parts[1] && x.active; })[0];
+      if (!m) return answer('Человека уже нет в команде');
+      const drop = act === 'rm' || act === 'rmx' || act === 'tmd' || act === 'tmdx';
+      if (drop && m.id === String(member.id)) return answer('С собой так нельзя — попросите другого админа');
+      if (drop && tkIsAdmin_(m) && tkAdmins_().length < 2) return answer('Это последний админ');
+      if (act === 'tm') { answer(); return tkMemberCard_(chatId, mid, m, member); }
+      if (act === 'tme') {
+        answer();
+        const role = parts[2] === 'door' ? 'door' : 'staff';
+        const st = {
+          target: m.id, role: role, all: m.access['*'] === role,
+          shows: m.access['*'] === role ? [] : tkPickShows_().filter(function (s) { return m.access[s.code.toUpperCase()] === role; }).map(function (s) { return s.code; }),
+        };
+        tkPick_(chatId, st);
+        return tkSendPick_(chatId, mid, st);
+      }
+      if (act === 'tma' || act === 'tmd' || act === 'rm') { // подтверждение
+        answer();
+        const ask = act === 'tma' ? 'Сделать админом <b>' + tkEsc_(m.name) + '</b>? Будет доступно всё: деньги, выпуск, брони, команда.'
+          : act === 'tmd' ? 'Снять права админа: <b>' + tkEsc_(m.name) + '</b>? Останется доступ по показам: ' + tkEsc_(tkAccessText_(Object.assign({}, m, { role: TK.ROLE_BY_SHOW }))) + '.'
+          : 'Убрать из команды: <b>' + tkEsc_(m.name) + '</b>?';
+        return tkEdit_(chatId, mid, ask, { inline_keyboard: [[{ text: 'Да', callback_data: act + 'x|' + m.id }, { text: '← Назад', callback_data: 'tm|' + m.id }]] });
+      }
+      const sh = tkSheet_(TK.SHEET_TEAM);
+      if (act === 'rmx') {
+        const lock = tkLock_();
+        lock.waitLock(20000);
+        try {
+          sh.getRange(m.row, 6).setValue('нет');
+          tkSaveAccess_(m, {}, member.name);
+        } finally { lock.releaseLock(); }
+        tkLog_(member, 'доступ', '', '', 'убран из команды', m.name);
+        answer('Убрали: ' + m.name);
+        return tkSendTeam_(chatId, mid);
+      }
+      sh.getRange(m.row, 4).setValue(act === 'tmax' ? TK.ROLES.admin : TK.ROLE_BY_SHOW);
+      answer('Сохранил');
+      return tkAccessChanged_(chatId, mid, m.id, member);
     }
     default:
       return answer();
@@ -1334,9 +1690,18 @@ function tkStartBatch_(chatId, member, showCode, type, count, preview) {
   if (show.closed && !preview) return tkSend_(chatId, '🔒 Продажи на ' + tkEsc_(tkShowLabel_(show)) + ' закрыты — новые билеты не выпускаю.');
   if (!TK_TYPES[type]) type = 'regular';
   if (!(count >= 1)) return tkSend_(chatId, 'Нужно число от 1.');
+  if (!tkCan_(member, 'issue', show)) return tkSend_(chatId, 'Это не ваш показ.');
+  if (!preview && !tkIsAdmin_(member)) {
+    const left = tkSeatsLeft_(show);
+    const need = count * TK_TYPES[type].persons;
+    if (need > left) return tkSend_(chatId, 'На ' + tkEsc_(tkShowLabel_(show)) + ' свободно мест: ' + Math.max(0, left) + ', а вы просите билетов на ' + need + '. Больше может выпустить администратор.');
+  }
   if (count > TK.MAX_BATCH) return tkSend_(chatId, 'За один раз — не больше ' + TK.MAX_BATCH + ' билетов.');
   if (!show.tpl) return tkSend_(chatId, '⚠️ У показа нет макета. Добавьте ссылку на презентацию-макет в колонку «Макет» листа «Показы».');
   tkSend_(chatId, '⏳ Готовлю ' + count + ' (' + TK_TYPES[type].label + ') на ' + tkEsc_(tkShowLabel_(show)) + '. Пришлю PDF через минуту-другую.');
+  if (!tkIsAdmin_(member)) {
+    tkAdmins_().forEach(function (a) { tkSend_(a.id, '🖨 ' + tkEsc_(member.name) + ' выпускает билеты: ' + count + ' · ' + TK_TYPES[type].label + ' · ' + tkEsc_(tkShowLabel_(show))); });
+  }
   return tkEnqueue_({ kind: 'batch', chatId: chatId, show: show.code, type: type, count: count, by: member.name });
 }
 

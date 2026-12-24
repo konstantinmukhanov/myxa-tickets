@@ -62,15 +62,17 @@ let tgTpl;
 ok('настройка: tkSetup + rbSetup — лист «Брони», колонки в «Показах», таймер раз в 10 минут', () => {
   const admLink = tkSetup();
   botMsg(KOSTYA, '/start inv_' + admLink.split('inv_')[1]);
-  const staffInvite = () => {
+  const staffInvite = (role) => {
     botMsg(KOSTYA, '/invite');
-    botBtn(KOSTYA, 'inv|staff');
+    botBtn(KOSTYA, 'inv|' + role);
+    botBtn(KOSTYA, 'aca'); // все показы, и будущие
+    botBtn(KOSTYA, 'acok');
     return tg(TK_TOKEN, 'editMessageText').pop().payload.text.match(/inv_([A-Z2-9]+)/)[1];
   };
-  botMsg(NASTYA, '/start inv_' + staffInvite()); // Настя — сотрудник, но брони ведёт: её контакт дают зрителям
+  botMsg(NASTYA, '/start inv_' + staffInvite('staff')); // сотрудник ведёт брони, контролёр — нет
   const kbN = lastTo(TK_TOKEN, 'sendMessage', 112).payload.reply_markup.keyboard.flat().map((b) => b.text);
-  assert.deepStrictEqual(kbN, ['📷 Сканер', '📋 Показы', '🎫 Брони', '❓ Помощь']);
-  botMsg(KSENIA, '/start inv_' + staffInvite());
+  assert.deepStrictEqual(kbN, ['📷 Сканер', '📋 Показы', '🎫 Брони', '🖨 Выпустить', '📊 Отчёт', '❓ Помощь']);
+  botMsg(KSENIA, '/start inv_' + staffInvite('door'));
   const url = rbSetup();
   assert(S.sheets['Брони']);
   assert.deepStrictEqual(S.sheets['Брони'].rows[0].slice(0, 3), ['ID', 'Создана', 'Показ']);
@@ -205,7 +207,7 @@ ok('частые попытки с одного аккаунта огранич�
 
 ok('Ксения не может выкупать, Настя — да: билеты «продан» в «Билетах», зрителю — картинки', () => {
   botBtn(KSENIA, 'rb|ok|' + annaId);
-  assert.strictEqual(answerText(), 'Брони ведут Константин и Настя');
+  assert.strictEqual(answerText(), 'Это не ваш показ');
   const n = mark();
   botBtn(NASTYA, 'rb|ok|' + annaId);
   assert.strictEqual(answerText(), 'Выкуплено, отправляю билеты');
@@ -296,7 +298,7 @@ ok('подарок: с подтверждением, билет приходит
   const before = tkStats_('F-3012-16');
   const free = rb(null, { action: 'public' }).shows.find((x) => x.code === 'F-3012-16').free;
   botBtn(KSENIA, 'rb|g|' + b.id);
-  assert.strictEqual(answerText(), 'Брони ведут Константин и Настя');
+  assert.strictEqual(answerText(), 'Это не ваш показ');
   botBtn(NASTYA, 'rb|g|' + b.id, 601);
   const conf = tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard;
   assert.deepStrictEqual(conf.map((r) => r[0].text), ['Да, подарить 2 места бесплатно', '← Назад']);
@@ -430,7 +432,7 @@ ok('/bron — сводка по показам студии', () => {
   assert(/Продано мест: 10 · ждут оплаты: 1 · свободно: 15 из 26 · бронь закрыта/.test(t), t);
   assert(t.includes('• Ольга, Telegram @olga — 1 место, 2 000 дин., до пн, 28 декабря в 14:00'));
   botMsg(KSENIA, '/bron');
-  assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('Константин и Настя'));
+  assert(lastTo(TK_TOKEN, 'sendMessage', 222).payload.text.includes('брони ведут другие'));
 });
 
 ok('напоминание ровно за сутки до начала: «завтра», адрес, опоздания; один раз', () => {
@@ -521,7 +523,7 @@ ok('закрытие продаж: отчёт по открытым, подтв�
   // продажа на входе остановлена, проверка работает
   const freshAll = rows('Билеты').filter((t) => t[1] === 'F-2812-18' && t[4] === 'создан');
   const fresh = freshAll[0];
-  const scanApi = (mode, code) => JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode, show: 'F-2812-18', code }) } }).content).result;
+  const scanApi = (mode, code) => JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, NASTYA), action: 'scan', mode, show: 'F-2812-18', code }) } }).content).result;
   assert.strictEqual(scanApi('sell', freshAll[1][0]).level, 'ok', 'до закрытия продаётся');
   S.sheets['Показы'].rows.forEach((r) => { if (r[0] === 'F-2812-18') { r[15] = '29.12.2026 10:10:00'; r[16] = 'Константин'; } });
   const door = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'door', show: 'F-2812-18', code: fresh[0] }) } }).content).result;

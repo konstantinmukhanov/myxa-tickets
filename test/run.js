@@ -110,33 +110,36 @@ ok('чужой ключ вебхука отклоняется', () => {
 ok('админ приглашает Ксению сотрудником', () => {
   botMsg(ADMIN, '/invite');
   botBtn(ADMIN, 'inv|staff');
+  botBtn(ADMIN, 'aca');
+  botBtn(ADMIN, 'acok');
   const text = lastTg('editMessageText').payload.text;
   const token = text.match(/inv_([A-Z2-9]+)/)[1];
   botMsg(KSENIA, '/start inv_' + token);
   const k = sheetRows('Билеты · команда').find((r) => r[0] === '222');
-  assert.strictEqual(k[3], 'сотрудник');
+  assert.strictEqual(k[3], 'по показам');
+  assert.deepStrictEqual(sheetRows('Билеты · доступ')[0].slice(0, 4), ['222', 'Ксения', 'сотрудник', 'все']);
   const kb = lastTg('sendMessage').payload.reply_markup.keyboard.flat().map((b) => b.text);
-  assert.deepStrictEqual(kb, ['📷 Сканер', '📋 Показы', '❓ Помощь'], 'у сотрудника только свои кнопки');
+  assert.deepStrictEqual(kb, ['📷 Сканер', '📋 Показы', '🎫 Брони', '🖨 Выпустить', '📊 Отчёт', '❓ Помощь'], 'у сотрудника только свои кнопки');
 });
 
 ok('кнопки меню работают как команды', () => {
   botMsg(KSENIA, '📷 Сканер');
   assert(lastTg('sendMessage').payload.reply_markup.inline_keyboard[0][0].web_app.url);
   botMsg(KSENIA, '📋 Показы');
-  assert(lastTg('sendMessage').payload.text.startsWith('<b>Показы</b>'));
+  assert(lastTg('sendMessage').payload.text.startsWith('<b>Ваши показы</b>'));
   botMsg(KSENIA, '📊 Отчёт');
-  assert(lastTg('sendMessage').payload.text.includes('администраторам'));
+  assert(lastTg('sendMessage').payload.text.includes('У вас на руках'));
   botMsg(ADMIN, '🖨 Выпустить');
   assert(lastTg('sendMessage').payload.text.includes('На какой показ'));
   botMsg(ADMIN, '❓ Помощь');
   assert(lastTg('sendMessage').payload.text.includes('кнопках внизу'));
 });
 
-ok('сотрудник не может выпускать билеты и смотреть отчёт', () => {
-  botMsg(KSENIA, '/new');
-  assert(lastTg('sendMessage').payload.text.includes('администраторы'));
-  botMsg(KSENIA, '/report');
-  assert(lastTg('sendMessage').payload.text.includes('администраторам'));
+ok('сотрудник не может приглашать, смотреть команду и аннулировать', () => {
+  ['/invite', '/team', '/void'].forEach((c) => {
+    botMsg(KSENIA, c);
+    assert(/администратор/.test(lastTg('sendMessage').payload.text), c);
+  });
 });
 
 ok('без макета выпуск не начинается', () => {
@@ -451,9 +454,11 @@ ok('продажа на входе: один скан — продан и про
 ok('админ убирает Ксению — доступ пропадает', () => {
   botMsg(ADMIN, '/team');
   botBtn(ADMIN, 'rm|222');
+  assert.strictEqual(api(KSENIA, { action: 'init' }).ok, true, 'сначала подтверждение');
+  botBtn(ADMIN, 'rmx|222');
   assert.strictEqual(api(KSENIA, { action: 'init' }).error, 'forbidden');
   botBtn(ADMIN, 'rm|111');
-  assert(lastTg('answerCallbackQuery').payload.text.includes('Себя'));
+  assert(lastTg('answerCallbackQuery').payload.text.includes('С собой так нельзя'));
 });
 
 ok('ошибка в задании приходит админу, очередь не застревает', () => {

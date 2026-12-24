@@ -31,6 +31,7 @@ class Range {
   setValues(v) { if (v.length !== this.nr || v.some((x) => x.length !== this.nc)) throw new Error('setValues size mismatch'); v.forEach((row, i) => row.forEach((x, j) => this.sheet.set(this.r + i, this.c + j, x))); return this; }
   setValue(x) { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.sheet.set(this.r + i, this.c + j, x); return this; }
   setNumberFormat() { return this; }
+  clearContent() { return this.setValue(''); }
   setFontWeight() { return this; }
   getRow() { return this.r; }
   createTextFinder(text) {

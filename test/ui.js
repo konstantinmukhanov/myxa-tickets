@@ -20,13 +20,20 @@ S.sheets['Показы'].set(2, 9, 'https://docs.google.com/presentation/d/' + _
 btn(ADMIN, 'nc|F-1912-13|regular|6');
 tk.tkRunJobs();
 const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
+// контролёр на один показ
+const PETYA = { id: 333, first_name: 'Петя' };
+btn(ADMIN, 'inv|door');
+btn(ADMIN, 'acs|F-1912-13');
+btn(ADMIN, 'acok');
+msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').pop().payload.text.match(/inv_([A-Z2-9]+)/)[1]);
 
 (async () => {
   const { chromium } = require('playwright');
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
-  const page = await browser.newPage({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2 });
   const menuUrl = S.tg.filter((c) => c.method === 'setChatMenuButton').pop().payload.menu_button.web_app.url;
   const api = new URL(menuUrl).searchParams.get('api');
+  const open = async (user) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2 });
   await page.route('https://telegram.org/**', (r) => r.fulfill({ body: '' }));
   await page.route(api.split('?')[0] + '**', (r) => {
     const out = tk.tkDoPost({ parameter: { tk: new URL(r.request().url()).searchParams.get('tk') }, postData: { contents: r.request().postData() } });
@@ -40,11 +47,14 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
       showConfirm(t, cb) { cb(true); },
       showScanQrPopup(o, cb) { const v = window.__next.shift(); if (v) setTimeout(() => cb(v), 10); },
     } };
-  }, { initData: initData(TOKEN, ADMIN) });
+  }, { initData: initData(TOKEN, user) });
+  await page.goto(menuUrl);
+  return page;
+  };
+  const page = await open(ADMIN);
 
   const shot = async (name) => page.screenshot({ path: path.join(__dirname, 'shots', name + '.png') });
   fs.mkdirSync(path.join(__dirname, 'shots'), { recursive: true });
-  await page.goto(menuUrl);
   await page.waitForSelector('#app:not(.hidden)');
   await shot('1-sell-start');
 
@@ -100,6 +110,25 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   const doorStats = await page.textContent('#stats');
   await shot('9-door-sold');
   if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
+  // подарок на входе: переключатель возвращается на «За деньги»
+  await page.click('#pGift');
+  await shot('10-door-gift');
+  await page.fill('#manual', codes[5]);
+  await page.click('#go');
+  await page.waitForFunction(() => /Подарен · проходите/.test(document.querySelector('#cT').textContent));
+  if (!(await page.$('#pMoney.on'))) throw new Error('после подарка — снова «За деньги»');
+  if (!/наличными 7 500/.test(await page.textContent('#stats'))) throw new Error('подарок не должен попасть в кассу');
+  await shot('11-door-gifted');
+
+  // контролёр: только вход, один показ, свои наличные
+  const p2 = await open(PETYA);
+  await p2.waitForSelector('#app:not(.hidden)');
+  if (await p2.isVisible('#mSell') || await p2.isVisible('#mGift')) throw new Error('контролёру не нужны «Продажа» и «Подарок»');
+  if ((await p2.$$('#show option')).length !== 1) throw new Error('у контролёра один показ');
+  await p2.click('#mDoor');
+  await p2.waitForFunction(() => /у вас наличными 0/.test(document.querySelector('#stats').textContent));
+  if (await p2.isVisible('#pay')) throw new Error('контролёр не дарит');
+  await p2.screenshot({ path: path.join(__dirname, 'shots', '12-controller.png') });
   console.info('door:', doorText.trim().replace(/\s+/g, ' '), '|', doorStats);
 
   console.info('pass:', okText.trim().replace(/\s+/g, ' '));

@@ -4,7 +4,7 @@
  * Живёт в том же проекте Apps Script, что «Бот.gs» и «Билеты.gs». Все имена начинаются с rb / RB_.
  *
  * Тип показа — колонка «Бронь» листа «Показы»:
- *   «да» / «выкуп» — бронь с выкупом наличными у Анастасии; выкуп отмечают в служебном боте, потом зрителю уходят билеты с QR;
+ *   «да» / «выкуп» — бронь с выкупом наличными (кому писать — колонка «Контакт для выкупа», пусто — Анастасии); выкуп отмечают в служебном боте, потом зрителю уходят билеты с QR;
  *   «донат»        — запись бесплатная, билет с QR (один на компанию) уходит сразу;
  *   «ссылка»       — только кнопка «Купить онлайн» (колонка «Ссылка на продажу»).
  * Канал зрителя: Telegram (пишет бот-напоминалка, свойство BOT_TOKEN) или email (письма отправляет «Почтальон.gs»
@@ -35,7 +35,7 @@ const RB = {
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
   SITE_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/', // на тестовом стенде — свойство RB_SITE_URL
   APP_SHORT_NAME: 'afisha',
-  CONTACTS: [['Написать Анастасии', 'mukhanova_illustrator']], // кому зритель пишет о выкупе
+  CONTACT: { name: 'Анастасии', nick: 'mukhanova_illustrator' }, // кому зритель пишет о выкупе, если у показа не указан свой контакт
   HOWTO: 'на домофоне MUKHANOV, поднимайтесь на последний этаж',
   MAP_QUERY: 'Maksima Gorkog 53, Novi Sad',
   ID_LEN: 6,
@@ -474,7 +474,7 @@ function rbInit_(user, v2) {
       return {
         id: b.id, show: b.show, title: x.show.title, when: rbWhen_(x.start), status: b.status, paid: b.status === RB.STATUS.PAID,
         list: rbList_(b), seats: b.seats, sum: b.sum, gift: b.gift, kind: b.kind, going: b.status === RB.STATUS.GOING,
-        deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '',
+        deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '', contact: rbBuyoutLink_(x.show),
       };
     });
   const out = {
@@ -482,7 +482,7 @@ function rbInit_(user, v2) {
     me: { name: [user.first_name, user.last_name].filter(Boolean).join(' '), nick: user.username ? '@' + user.username : '' },
     shows: rbShowsFor_(v2).map(function (x) { return rbShowJson_(x, held, v2); }),
     mine: mine,
-    contacts: RB.CONTACTS.map(function (c) { return { label: c[0], url: 'https://t.me/' + c[1] }; }),
+    contacts: [rbBuyoutLink_(null)],
   };
   if (v2) out.plays = rbPlays_();
   return out;
@@ -631,7 +631,7 @@ function rbCreate_(who, req) {
     }
   }
   rbNotifyTeamNew_(b, show, start);
-  if (b.kind === 'donate') tkEnqueue_({ kind: 'rbtickets', chatId: (rbAdmins_()[0] || {}).id || '', id: b.id, by: 'афиша' });
+  if (b.kind === 'donate') tkEnqueue_({ kind: 'rbtickets', chatId: (tkAdmins_()[0] || {}).id || '', id: b.id, by: 'афиша' });
   return {
     ok: true,
     booking: {
@@ -679,7 +679,7 @@ function rbCancelMine_(find) {
   }
   rbTell_(b, 'cancelled', rbTextCancelled_(b, show, start), show, start);
   rbUpdateTeam_(b, show, start, '✖ Отменил зритель');
-  rbSendTeam_('✖ Зритель отменил ' + (b.kind === 'donate' ? 'запись' : 'бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
+  rbSendTeam_(b.show, '✖ Зритель отменил ' + (b.kind === 'donate' ? 'запись' : 'бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
   return { ok: true };
 }
 
@@ -737,16 +737,9 @@ function rbLog_(mode, b, result, details) {
 
 /* ===================== Команда (служебный бот) ===================== */
 
-/** Кто ведёт брони: администраторы и те, чьи контакты даются зрителям (Настя), даже если они «сотрудники». */
-function rbIsBooker_(m) {
-  if (!m || !m.active) return false;
-  if (tkIsAdmin_(m)) return true;
-  const nick = String(m.nick || '').replace(/^@/, '').toLowerCase();
-  return !!nick && RB.CONTACTS.some(function (c) { return c[1].toLowerCase() === nick; });
-}
-
-function rbAdmins_() {
-  return tkTeam_().filter(rbIsBooker_);
+/** Кому писать о бронях показа: админы и сотрудники этого показа. */
+function rbTeamFor_(code) {
+  return tkTeam_().filter(function (m) { return tkCan_(m, 'book', code); });
 }
 
 function rbLabel_(show, start) {
@@ -798,7 +791,7 @@ function rbNotifyTeamNew_(b, show, start) {
   const actions = rbActionRows_(b);
   const kb = { inline_keyboard: actions.concat(rbContactRows_(b)) };
   const msgs = [];
-  rbAdmins_().forEach(function (m) {
+  rbTeamFor_(b.show).forEach(function (m) {
     let r = tkSend_(m.id, text, kb);
     if (!(r && r.ok)) { // запасной вариант: только кнопки действий — сообщение о брони должно дойти всегда
       console.error('Бронь ' + b.id + ': сообщение для ' + m.name + ' не ушло: ' + JSON.stringify(r));
@@ -821,8 +814,8 @@ function rbUpdateTeam_(b, show, start, line) {
   });
 }
 
-function rbSendTeam_(html) {
-  rbAdmins_().forEach(function (m) { tkSend_(m.id, html); });
+function rbSendTeam_(code, html) {
+  rbTeamFor_(code).forEach(function (m) { tkSend_(m.id, html); });
 }
 
 /**
@@ -834,6 +827,8 @@ function rbStaffCallback_(q, member, parts, answer) {
   const id = parts[2];
   const chatId = q.message && q.message.chat ? q.message.chat.id : q.from.id;
   const mid = q.message ? q.message.message_id : null;
+  const mine = rbBooking_(id);
+  if (mine && !tkCan_(member, 'book', mine.show)) return answer('Это не ваш показ');
   if (act === 'x') { // подтверждение отмены
     const b = rbBooking_(id);
     if (!b) return answer('Бронь не найдена');
@@ -965,10 +960,11 @@ function rbIssueTickets_(b, show, member, gift) {
 }
 
 /** /bron — сводка по показам студии. */
-function rbSummaryText_() {
+function rbSummaryText_(member) {
   const all = rbBookings_();
   const held = rbHeld_(all);
-  const shows = rbShows_();
+  const shows = rbShows_().filter(function (x) { return tkCan_(member, 'book', x.show); });
+  if (!shows.length && !tkIsAdmin_(member)) return 'На ваших показах броней нет.';
   if (!shows.length) return 'Ближайших показов с бронью нет. В листе «Показы» у показа должно стоять «да» или «донат» в колонке «Бронь».';
   return '<b>Брони и записи</b>\n' + shows.map(function (x) {
     const s = x.show;
@@ -1038,7 +1034,7 @@ function rbTick() {
       if (t.kind === 'expired') {
         rbTell_(b, 'expired', rbTextExpired_(b, show, start), show, start);
         rbUpdateTeam_(b, show, start, '⌛ Снята по сроку');
-        rbSendTeam_('⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
+        rbSendTeam_(b.show, '⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
       } else if (t.kind === 'deadline') {
         rbTell_(b, 'deadline', rbTextDeadline_(b, show, start), show, start);
       } else if (t.kind === 'day') {
@@ -1091,7 +1087,7 @@ function rbSendMine_(chatId) {
   const waiting = list.some(function (x) { return x.b.status === RB.STATUS.WAIT; });
   const going = list.some(function (x) { return x.b.status === RB.STATUS.GOING; });
   const ready = list.some(function (x) { return x.b.status !== RB.STATUS.WAIT; });
-  const kb = (waiting ? rbContactKeyboard_() : [])
+  const kb = (waiting ? rbContactKeyboard_(list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; }).map(function (x) { return x.show; })) : [])
     .concat(waiting || going ? [[{ text: 'Мои брони · отменить', web_app: { url: rbAppUrl_('my') } }]] : [])
     .concat(ready ? rbMapKeyboard_(list.filter(function (x) { return x.b.status !== RB.STATUS.WAIT; }).map(function (x) { return x.show; })).inline_keyboard : []);
   const r = rbTg_('sendMessage', {
@@ -1128,8 +1124,8 @@ function rbTell_(b, kind, html, show, start, images) {
 function rbTellKeyboard_(b, kind, show) {
   if (kind === 'expired') return [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]];
   if (b.kind === 'donate') return kind === 'cancelled' ? [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]] : rbGoingRows_(b, show);
-  if (kind === 'booked' || kind === 'deadline') return rbViewerKeyboard_(true).inline_keyboard;
-  if (kind === 'cancelled') return rbViewerKeyboard_(false).inline_keyboard;
+  if (kind === 'booked' || kind === 'deadline') return rbViewerKeyboard_(true, show).inline_keyboard;
+  if (kind === 'cancelled') return rbViewerKeyboard_(false, show).inline_keyboard;
   return rbMapKeyboard_([show]).inline_keyboard;
 }
 
@@ -1330,7 +1326,7 @@ function rbView_(key) {
         return { code: tkPretty_(c), persons: t ? tkPersons_(t.type) : b.seats, used: !!t && t.status === TK.STATUS.IN, qr: TK.QR_URL + encodeURIComponent(TK.QR_PREFIX + c) };
       }) : [],
     },
-    contact: rbPhone_(),
+    contact: rbBuyout_(show),
   };
 }
 
@@ -1340,12 +1336,41 @@ function rbViewCancel_(key) {
 
 /* ===================== Тексты зрителю ===================== */
 
-function rbContactKeyboard_() {
-  return RB.CONTACTS.map(function (c) { return [{ text: c[0], url: 'https://t.me/' + c[1] }]; });
+/**
+ * Кому зритель пишет о выкупе: { name — в дательном падеже, nick, phone, tg, apps — на номере есть Viber и WhatsApp }.
+ * Из колонки «Контакт для выкупа» листа «Показы»: «Ксении, @nick, +381…» (порядок любой). Пусто — RB.CONTACT и свойство RB_PHONE.
+ */
+function rbBuyout_(show) {
+  const raw = String((show && show.contact) || '').trim();
+  const def = function () {
+    return { name: RB.CONTACT.name, nick: RB.CONTACT.nick, phone: String(PropertiesService.getScriptProperties().getProperty('RB_PHONE') || '').trim(), tg: 'https://t.me/' + RB.CONTACT.nick, apps: true };
+  };
+  if (!raw) return def();
+  const nick = (raw.match(/@([A-Za-z0-9_]{4,32})/) || [])[1] || '';
+  const rest = raw.replace(/@[A-Za-z0-9_]{4,32}/, ' ');
+  const phone = ((rest.match(/\+?\d[\d\s()\-.]{6,}\d/) || [])[0] || '').trim();
+  if (!nick && !phone) return def(); // связаться не с кем — ведём к Анастасии
+  return { name: rest.replace(phone, ' ').replace(/[,;:·]+/g, ' ').replace(/\s+/g, ' ').trim() || 'нам', nick: nick, phone: phone, tg: nick ? 'https://t.me/' + nick : '' };
 }
 
-function rbViewerKeyboard_(withCancel) {
-  const rows = rbContactKeyboard_();
+/** Кнопка «Написать …»: { label, url }; без Telegram — телефон. */
+function rbBuyoutLink_(show) {
+  const c = rbBuyout_(show);
+  return c.tg ? { label: 'Написать ' + c.name, url: c.tg } : { label: 'Позвонить: ' + c.phone, url: 'tel:' + c.phone.replace(/[^\d+]/g, '') };
+}
+
+/** Кнопки «Написать …» по показам, без повторов. Ссылку tel: Telegram в кнопке не принимает — телефон тогда в тексте. */
+function rbContactKeyboard_(shows) {
+  const seen = {};
+  return (shows && shows.length ? shows : [null]).map(rbBuyoutLink_).filter(function (l) {
+    if (seen[l.url] || !/^https:/.test(l.url)) return false;
+    seen[l.url] = 1;
+    return true;
+  }).map(function (l) { return [{ text: l.label, url: l.url }]; });
+}
+
+function rbViewerKeyboard_(withCancel, show) {
+  const rows = rbContactKeyboard_([show]);
   if (withCancel) rows.push([{ text: 'Мои брони · отменить', web_app: { url: rbAppUrl_('my') } }]);
   return { inline_keyboard: rows };
 }
@@ -1367,18 +1392,13 @@ function rbMapKeyboard_(shows) {
   return { inline_keyboard: list.map(function (u) { return [{ text: '📍 Открыть на карте' + (list.length > 1 ? ' · ' + urls[u] : ''), url: u }]; }) };
 }
 
-/** Телефон Анастасии для тех, кто бронировал через email (свойство RB_PHONE), и её Telegram. */
-function rbPhone_() {
-  return { phone: String(PropertiesService.getScriptProperties().getProperty('RB_PHONE') || '').trim(), tg: 'https://t.me/' + RB.CONTACTS[0][1] };
-}
-
-/** Как связаться с Анастасией: в Telegram — кнопка под сообщением, в письме — телефон. */
+/** Как связаться о выкупе: в Telegram — кнопка под сообщением, в письме (или если у контакта нет Telegram) — телефон. */
 function rbAsk_(b, tail) {
-  if (b.channel !== 'email') return 'напишите Анастасии' + tail + '.';
-  const c = rbPhone_();
+  const c = rbBuyout_(tkShow_(b.show));
+  if (b.channel !== 'email' && c.tg) return 'напишите ' + tkEsc_(c.name) + tail + '.';
   return c.phone
-    ? 'напишите или позвоните Анастасии' + tail + ': <b>' + tkEsc_(c.phone) + '</b>. На этом номере есть Viber и WhatsApp.'
-    : 'напишите Анастасии' + tail + ' в Telegram: ' + c.tg;
+    ? 'напишите или позвоните ' + tkEsc_(c.name) + tail + ': <b>' + tkEsc_(c.phone) + '</b>.' + (c.apps ? ' На этом номере есть Viber и WhatsApp.' : '')
+    : 'напишите ' + tkEsc_(c.name) + tail + ' в Telegram: ' + c.tg;
 }
 
 function rbAddress_(show) {
@@ -1409,7 +1429,7 @@ function rbTextGoing_(b, show, start) {
 /** Без @ника мы не можем написать зрителю первыми — просим написать самому. */
 function rbNoNickNote_(b) {
   return b.nick || b.channel === 'email' ? '' : '\n\n<b>Важно:</b> у вас в Telegram не указано имя пользователя (@ник), поэтому мы не сможем написать вам первыми. ' +
-    'Пожалуйста, напишите Анастасии сами — кнопка ниже.';
+    'Пожалуйста, напишите ' + tkEsc_(rbBuyout_(tkShow_(b.show)).name) + ' сами — кнопка ниже.';
 }
 
 /** Список броней и билетов человека (ответ на /my и /start). */
@@ -1424,7 +1444,7 @@ function rbTextMine_(list) {
         : '⏳ Забронировано, выкупить до <b>' + rbWhen_(x.b.deadline) + '</b>.');
   }).join('\n\n') + '\n\n' +
     (waiting.length
-      ? 'Чтобы выкупить билеты наличными, напишите Анастасии — договоримся о встрече.' + rbNoNickNote_(waiting[0].b)
+      ? 'Чтобы выкупить билеты наличными, ' + (waiting.length === 1 ? rbAsk_(waiting[0].b, ' — договоримся о встрече') : 'напишите нам — кнопки ниже.') + rbNoNickNote_(waiting[0].b)
       : 'Накануне спектакля пришлю напоминание с адресом.');
 }
 
