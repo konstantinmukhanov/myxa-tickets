@@ -52,15 +52,15 @@ a { color: var(--ink); }
 /* мазок краски сухой кистью (картинку ставит paint() в app.js), он чуть шире кнопки */
 .btn.paint { position: relative; isolation: isolate; background: var(--red); color: #fff; border-color: transparent; }
 .btn.paint.blob { background: none; }
-.btn.blob::before { content: ""; position: absolute; z-index: -1; inset: -10px -26px; background: var(--blob) center / 100% 100% no-repeat; transition: transform .18s ease-out; pointer-events: none; }
-.btn.blob.wide::before { inset: -7px -14px; }
+.btn.blob::before { content: ""; position: absolute; z-index: -1; inset: -10px min(-26px, -20%); background: var(--blob) center / 100% 100% no-repeat; transition: transform .18s ease-out; pointer-events: none; }
+.btn.blob.long::before { inset: -9px min(-28px, -21%); }
 .btn.blob:hover::before { transform: scale(1.04); }
 .btn.blob:active::before { transform: scale(.95); }
 @media (prefers-reduced-motion: reduce) { .btn.blob::before { transition: none; } }
 .btn.ghost:hover { background: #ededed; }
 .btn:focus-visible, input:focus-visible, .step button:focus-visible, .back:focus-visible { outline: 3px solid #6b6b6b; outline-offset: 2px; }
 .btn:disabled { opacity: .5; cursor: default; }
-.btn.wide { width: 100%; margin: 8px 0; padding: 15px; font-size: 18px; }
+.btn.long { justify-self: center; margin: 10px 0; padding: 14px 12px; font-size: 18px; } /* мазок — по длине надписи */
 .prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); padding: 0 0 1px 1px; text-align: center; }
 .prices div { border: 1px solid var(--ink); margin: 0 0 -1px -1px; padding: 7px 2px; font-size: 13px; color: var(--muted); }
 .prices b { display: block; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }

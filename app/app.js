@@ -30,7 +30,7 @@
     '<section id="where" class="hidden"><div class="card">' +
       '<button class="back" data-go="list" type="button">← Афиша</button>' +
       '<div><b id="wTitle"></b><div class="sub" id="wWhen"></div></div><h3 style="margin:0">Куда прислать билет?</h3>' +
-      '<a class="btn wide" id="wTg" href="#">В Telegram</a><button class="btn wide" id="wMail" type="button">На email</button>' +
+      '<div class="row"><a class="btn" id="wTg" href="#">В Telegram</a><button class="btn" id="wMail" type="button">На email</button></div>' +
       '<p class="note">Туда же придёт напоминание за сутки до спектакля.</p></div></section>' +
     '<section id="form" class="hidden"><form class="card" id="f" novalidate>' +
       '<button class="back" id="backBtn" data-go="list" type="button">← Афиша</button>' +
@@ -43,14 +43,14 @@
       '<div id="fHold"></div><div class="note" id="fNote"></div>' +
       '<div class="note mail">Email и телефон нужны только для этой брони. Рекламу не присылаем, через месяц после спектакля данные удаляем.</div>' +
       '<div class="err hidden" id="fErr" role="alert"></div>' +
-      '<button class="btn wide" id="submit" type="submit" disabled></button></form></section>' +
+      '<button class="btn long" id="submit" type="submit" disabled></button></form></section>' +
     '<section id="codeBox" class="hidden"><form class="card" id="cf" novalidate>' +
       '<button class="back" data-go="form" type="button">← Изменить данные</button>' +
       '<div><h2>Код из письма</h2><div class="sub" id="cText"></div></div>' +
       '<div><label for="code">6 цифр</label><input type="text" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div>' +
       '<div class="err hidden" id="cErr" role="alert"></div>' +
-      '<button class="btn wide" id="cSubmit" type="submit" disabled></button>' +
-      '<button class="btn ghost" id="cAgain" type="button">Прислать новый код</button>' +
+      '<div class="row"><button class="btn" id="cSubmit" type="submit" disabled></button>' +
+      '<button class="btn ghost" id="cAgain" type="button">Прислать новый код</button></div>' +
       '<p class="note">Если письма нет пару минут, посмотрите в папке «Спам».</p></form></section>' +
     '<section id="done" class="hidden"><div class="card done"><h2 id="dHead"></h2><div id="dText"></div><p class="note" id="dNote"></p>' +
       '<div class="row"><a class="btn hidden" id="dMy" href="#">Моя бронь</a><button class="btn" id="closeBtn" type="button">Готово</button>' +
@@ -151,14 +151,14 @@
 
   /* ---------- кнопки-мазки ---------- */
   // Один мазок на карточку, на случайной кнопке; остальные кнопки строгие. Выбор держится, пока афиша открыта.
-  // Все мазки красные, у каждого своя форма и наклон: app/paint, b0…b7 и широкие w0…w3 (templates/make_paint.py).
+  // Все мазки красные, у каждого своя форма и наклон: app/paint, b0…b7 и длинные w0…w3 для кнопки формы (templates/make_paint.py).
   var RED = '#d3131b';
   var paintSrc = (document.querySelector('script[src*="app/app.js"]') || { src: '' }).src;
   var paintDir = paintSrc.replace(/app\.js.*$/, 'paint/'), paintV = (paintSrc.match(/\?.*$/) || [''])[0];
   var form = Math.floor(Math.random() * 8), picks = {};
   /** Красит одну кнопку мазком n. Пока картинка не пришла, кнопка — красный прямоугольник. */
   function paint(b, n) {
-    var url = paintDir + (b.classList.contains('wide') ? 'w' + n % 4 : 'b' + n % 8) + '.webp' + paintV;
+    var url = paintDir + (b.classList.contains('long') ? 'w' + n % 4 : 'b' + n % 8) + '.webp' + paintV;
     b.classList.add('paint');
     var img = new Image();
     img.onload = function () { b.style.setProperty('--blob', 'url("' + url + '")'); b.classList.add('blob'); };

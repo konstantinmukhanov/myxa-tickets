@@ -1,8 +1,8 @@
 """Мазки-кнопки афиши: python3 make_paint.py <папка>. Красная краска сухой кистью по бумаге, оба конца рваные, под надписью плотно.
-b0…b7 — обычная кнопка (мазок 120×32 и поля 36/16), w0…w3 — широкая (326×38). У каждого мазка своя форма и свой небольшой наклон."""
+b0…b7 — обычная кнопка (мазок 120×32 и поля 36/16), w0…w3 — длинная, в форме брони (200×38); на странице мазок растягивается по надписи. У каждого мазка своя форма и свой небольшой наклон."""
 import sys, numpy as np, cv2
 S = 6; FIN = 3; MX, MY = 36, 16
-TILT = [-3.6, 2.2, -1.4, 3.4, -2.6, 1.2, -4.2, 2.8]; WIDE = [-1.1, 0.9, -0.6, 1.3]  # градусы; минус — правый конец выше
+TILT = [-3.6, 2.2, -1.4, 3.4, -2.6, 1.2, -4.2, 2.8]; WIDE = [-2.0, 1.6, -1.2, 2.2]  # градусы; минус — правый конец выше
 RED = np.array([.83, .075, .105], np.float32)
 sm=lambda a,b,v:(lambda t:t*t*(3-2*t))(np.clip((v-a)/(b-a),0,1))
 def nz(rng,h,w,ch,cw):
@@ -34,7 +34,7 @@ def render(bw, bh, seed, deg, dry_from):
     rng = np.random.default_rng(seed); W, H = bw + 2 * MX, bh + 2 * MY; h, w = H * S, W * S
     R = lambda a, b: float(rng.uniform(a, b))
     paper = nz(rng, h, w, 1.0 * S, 1.0 * S) * .6 + nz(rng, h, w, 2.3 * S, 2.3 * S) * .55
-    g = 8 if bw > 250 else 14; x0, x1 = MX - g, W - MX + g; k = min(1, bh / 44)
+    g = 14; x0, x1 = MX - g, W - MX + g; k = min(1, bh / 44)
     D, st = lay(rng, W, H, x0, x1, H / 2, bh / 2 + 2 + R(0, 2), curve=R(-1.5, 1.5), tilt=float(np.tan(np.radians(deg)) * (x1 - x0)),
                 dry=.66, rs=15 * k, re=15 * k, streak=1.35, load=1.2, late=R(*dry_from), both=R(*dry_from), paper=paper)
     a = sm(.18, .62, D)
@@ -49,4 +49,4 @@ def render(bw, bh, seed, deg, dry_from):
 if __name__ == '__main__':
     q = [cv2.IMWRITE_WEBP_QUALITY, 86]
     for i, d in enumerate(TILT): cv2.imwrite(f'{sys.argv[1]}/b{i}.webp', render(120, 32, 201 + i, d, (.80, .86)), q)
-    for i, d in enumerate(WIDE): cv2.imwrite(f'{sys.argv[1]}/w{i}.webp', render(326, 38, 301 + i, d, (.76, .82)), q)
+    for i, d in enumerate(WIDE): cv2.imwrite(f'{sys.argv[1]}/w{i}.webp', render(200, 38, 301 + i, d, (.82, .87)), q)
