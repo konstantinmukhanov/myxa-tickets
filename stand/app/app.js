@@ -186,7 +186,7 @@
     var acts = '';
     var free;
     var low = false;
-    if (kind === 'link') free = 'Билеты онлайн';
+    if (kind === 'link') free = 'Билеты только онлайн';
     else if (!s.free) free = s.link ? 'Для брони мест нет' : 'Все места заняты';
     else if (!s.open) free = kind === 'donate' ? 'Запись закрыта' : s.link ? 'Бронь закрыта' : 'Бронь закрыта, билеты на входе';
     else {
@@ -234,7 +234,7 @@
     var groups = {};
     var order = [];
     state.shows.forEach(function (s) {
-      var k = JSON.stringify([s.title, kindOf(s), s.venue, s.addr, kindOf(s) === 'link' ? 0 : s.prices]);
+      var k = JSON.stringify([s.title, kindOf(s), s.venue, s.addr, s.prices]);
       if (!groups[k]) { groups[k] = []; order.push(k); }
       groups[k].push(s);
     });
@@ -248,7 +248,7 @@
       var meta = [s.age || play.age, play.dur].filter(Boolean).map(esc).join(' · ');
       var place = [s.venue, s.addr].filter(Boolean).join(', ');
       var money4 = kind === 'donate' ? '<div class="meta"><b style="color:var(--ink)">Вход за донат</b> — сумму выбираете сами</div>'
-        : kind === 'buy' ? '<div class="prices" aria-label="Цена билета в динарах">' + [1, 2, 3, 4].filter(function (n) { return s.prices[n]; }).map(function (n) {
+        : Object.keys(s.prices || {}).length ? '<div class="prices" aria-label="Цена билета в динарах">' + [1, 2, 3, 4].filter(function (n) { return s.prices[n]; }).map(function (n) {
           return '<div><b>' + money(s.prices[n]) + '</b>' + (n === 1 ? 'на 1, дин.' : 'на ' + n) + '</div>'; }).join('') + '</div>' : '';
       return playHtml(s.title, play, meta, place, money4 + '<div>' + list.map(slotHtml).join('') + '</div>');
     }).join('') || '<div class="msg">Ближайших спектаклей пока нет.</div>';
