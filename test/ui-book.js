@@ -108,7 +108,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(await page.$$eval('[data-buy]', (a) => a.length) === 3, 'кнопки «Купить онлайн»');
   await page.waitForFunction(() => document.querySelectorAll('#list .blob').length > 1);
   const spots = await page.$$eval('#list .card', (a) => a.filter((c) => c.querySelector('.btn')).map((c) => c.querySelectorAll('.paint').length));
-  check(spots.length && spots.every((n) => n === 1), 'одна клякса на карточку: ' + spots);
+  check(spots.length && spots.every((n) => n === 1), 'один мазок на карточку: ' + spots);
   check(!(await page.$('#list .hold')) && !/выкупить/.test(list), 'в афише срока выкупа нет: он в форме брони');
   const rep = nb(await page.textContent('#rep'));
   check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);

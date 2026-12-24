@@ -1,78 +1,52 @@
-"""Кляксы-кнопки афиши: python3 make_paint.py <папка>. Форма и объём считаются, краска матовая; у каждой кляксы своя форма.
-b0…b7 — обычная кнопка (134×44 и поля 20/15), w0…w3 — широкая (358×52, поля те же)."""
+"""Мазки-кнопки афиши: python3 make_paint.py <папка>. Красная краска сухой кистью по бумаге, оба конца рваные, под надписью плотно.
+b0…b7 — обычная кнопка (мазок 120×32 и поля 36/16), w0…w3 — широкая (326×38). У каждого мазка своя форма и свой небольшой наклон."""
 import sys, numpy as np, cv2
-OUT = sys.argv[1]; S = 6; FIN = 3; MX, MY = 20, 15
-COL = ['DE1F2A'] * 8  # все красные, разные только формы
-
-def noise(rng, h, w, cell, n=1):
-    g = rng.standard_normal((max(4, int(h / cell) + 4), max(4, int(w / cell) + 4))).astype(np.float32)
-    big = cv2.resize(g, None, fx=cell, fy=cell, interpolation=cv2.INTER_CUBIC)
-    return big[int(cell):int(cell) + h, int(cell):int(cell) + w] if big.shape[0] >= h + int(cell) else cv2.resize(big, (w, h))
-
-def cone(X, Y, ax, ay, ra, bx, by, rb):  # сужающаяся «ножка» брызги
-    dx, dy = bx - ax, by - ay; t = np.clip(((X - ax) * dx + (Y - ay) * dy) / (dx * dx + dy * dy + 1e-6), 0, 1)
-    return np.hypot(X - ax - t * dx, Y - ay - t * dy) - (ra + (rb - ra) * t ** .7)
-
-def blob(seed, bw, bh, color):
-    rng = np.random.default_rng(seed); W, H = bw + 2 * MX, bh + 2 * MY
-    Y, X = np.mgrid[0:H * S, 0:W * S].astype(np.float32) / S
-    cx, cy = W / 2, H / 2; r = bh / 2; hx = bw / 2 - r
-    d = np.hypot(np.maximum(np.abs(X - cx) - hx - 3, 0), Y - cy) - (r - 5)              # сердцевина под надписью
-    parts = [d]; drops = []; lobes = []
-    n = max(4, int(bw / 27)); xs = np.linspace(cx - bw / 2 + 13, cx + bw / 2 - 13, n) + rng.normal(0, 4, n)
-    for x in xs:                                                                         # неровное тело из нескольких пятен
-        a, b, oy = rng.uniform(13, 24), rng.uniform(14, 21) * bh / 44, rng.normal(0, 3.2)
-        lobes.append((x, cy + oy, a, b)); q = np.hypot((X - x) / a, (Y - cy - oy) / b); parts.append((q - 1) * min(a, b))
-    warp = noise(rng, H * S, W * S, 11 * S) * 1.1 + noise(rng, H * S, W * S, 5 * S) * .45
-    parts = [q + warp for q in parts]
-    want = int(rng.integers(4, 7) + bw / 45); used = []
-    for _ in range(400):                                                                 # языки и брызги: где густо, где пусто
-        if len(used) >= want: break
-        end = rng.random() < .42 if bw < 200 else rng.random() < .2
-        a = rng.normal(0, .75) + (0 if rng.random() < .5 else np.pi) if end else rng.choice([-1, 1]) * np.pi / 2 + rng.normal(0, .5)
-        nx, ny = np.cos(a), np.sin(a); l = lobes[0 if nx < 0 else -1] if end else lobes[rng.integers(0, n)]
-        e = 1 / np.hypot(nx / l[2], ny / l[3]); x, y = l[0] + nx * e, l[1] + ny * e
-        if any(np.hypot(x - ux, y - uy) < ug for ux, uy, ug in used): continue
-        used.append((x, y, rng.choice([7, 12, 20])))
-        room = min((W - 5 - x) / nx if nx > .05 else (x - 5) / -nx if nx < -.05 else 99, (H - 5 - y) / ny if ny > .05 else (y - 5) / -ny if ny < -.05 else 99)
-        if room < 3: continue
-        L = min(rng.choice([2.5, 5, 9, 15], p=[.3, .3, .25, .15]) * rng.uniform(.8, 1.3), room)
-        base = rng.uniform(2.2, 7.5); tip = rng.uniform(.7, 1.3) + max(0, 2.2 - L * .15) * rng.random()
-        bend = rng.normal(0, .22); mx, my = x + nx * L * .5, y + ny * L * .5; ex, ey = mx + (nx - ny * bend) * L * .5, my + (ny + nx * bend) * L * .5
-        neck = (base * .35 + tip * .5) * .6
-        parts += [cone(X, Y, x - nx * 6, y - ny * 6, base, mx, my, neck), cone(X, Y, mx, my, neck, ex, ey, tip * .75), np.hypot(X - ex, Y - ey) - tip]
-        t = L
-        for _ in range(rng.integers(0, 4)):                                              # капли, сорвавшиеся с языка
-            t += rng.uniform(2.2, 6); s = min(1.7, .35 + rng.exponential(.5)); w = rng.normal(0, .16)
-            if t + s + .5 > room: break
-            qx, qy = x + (nx - ny * w) * t, y + (ny + nx * w) * t; st = rng.uniform(1, 1.7)
-            du, dv = (X - qx) * nx + (Y - qy) * ny, -(X - qx) * ny + (Y - qy) * nx; drops.append((np.hypot(du / st, dv) - s))
-    k = 1.5; f = -k * np.log(sum(np.exp(-np.clip(p, -40, 40) / k) for p in parts))
-    for q in drops: f = np.minimum(f, q)
-    f = np.maximum(f, 2.6 - np.minimum(np.minimum(X, W - X), np.minimum(Y, H - Y)))  # край картинки всегда пустой
-    m = np.clip(.5 - f * S, 0, 1)
-    dist = cv2.distanceTransform((f < 0).astype(np.uint8), cv2.DIST_L2, 5) / S
-    R = 6.5; t = np.clip(dist / R, 0, 1); h = R * .62 * np.sqrt(np.clip(1 - (1 - t) ** 2, 0, 1))  # выпуклый край, ровная середина
-    h = cv2.GaussianBlur(h, (0, 0), .75 * S)
-    h += (noise(rng, H * S, W * S, 13 * S) * .32 + noise(rng, H * S, W * S, 24 * S) * .5) * t
-    gx, gy = cv2.Sobel(h, cv2.CV_32F, 1, 0, ksize=3) * S / 8, cv2.Sobel(h, cv2.CV_32F, 0, 1, ksize=3) * S / 8
-    nz = 1 / np.sqrt(gx * gx + gy * gy + 1); nx, ny = -gx * nz, -gy * nz
-    ss = lambda a, b, v: np.clip((v - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((v - a) / (b - a), 0, 1))
-    hl = np.array([-.30, -.52, .80]); hl /= np.linalg.norm(hl)                          # матовая краска: блик широкий и слабый
-    soft = np.clip(nx * hl[0] + ny * hl[1] + nz * hl[2], 0, 1); flat = hl[2]
-    sheen = np.clip(soft ** 14 - flat ** 14, 0, 1) * .24
-    dif = np.clip(nx * -.42 + ny * -.62 + nz * .66, 0, 1)
-    c = np.array([int(color[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255; lin = c ** 2.2
-    shade = .50 + .76 * dif; edge = 1 - ss(0, 2.2, dist)
-    rgb = lin[None, None] * shade[..., None]
-    rgb = rgb * (1 - .22 * edge[..., None]); rgb = rgb * (1 - sheen[..., None]) + sheen[..., None] * (.35 + .65 * lin ** .5)
-    rgb = rgb * (1 + noise(rng, H * S, W * S, 1.6 * S)[..., None] * .022)                # зерно пигмента
-    sh = cv2.GaussianBlur(np.roll(m, (int(1.3 * S), int(.7 * S)), (0, 1)), (0, 0), 1.1 * S) * .30  # тень на бумаге
-    a = m + sh * (1 - m); out = np.clip(rgb, 0, 1) ** (1 / 2.2) * m[..., None] / np.maximum(a, 1e-4)[..., None]
-    im = np.dstack([out[..., ::-1] * a[..., None], a]); im = cv2.resize(im, (W * FIN, H * FIN), interpolation=cv2.INTER_AREA)
-    al = im[..., 3:4]; im[..., :3] /= np.maximum(al, 1e-4)
+S = 6; FIN = 3; MX, MY = 36, 16
+TILT = [-3.6, 2.2, -1.4, 3.4, -2.6, 1.2, -4.2, 2.8]; WIDE = [-1.1, 0.9, -0.6, 1.3]  # градусы; минус — правый конец выше
+RED = np.array([.83, .075, .105], np.float32)
+sm=lambda a,b,v:(lambda t:t*t*(3-2*t))(np.clip((v-a)/(b-a),0,1))
+def nz(rng,h,w,ch,cw):
+    g=rng.standard_normal((int(h/ch)+4,int(w/cw)+4)).astype(np.float32)
+    M=np.float32([[cw,0,-cw*rng.uniform(1,2)],[0,ch,-ch*rng.uniform(1,2)]]); return cv2.warpAffine(g,M,(w,h),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT)
+def lay(rng,W,H,x0,x1,yc,hw,curve=0,wave=0,tilt=0,dry=.3,rs=5,re=14,taper=(0,0),load=1.0,rev=False,paper=None,streak=1.0,late=.35,both=None):
+    """один мазок: густота краски и рисунок щетины"""
+    h,w=H*S,W*S; Y,X=np.mgrid[0:h,0:w].astype(np.float32)/S
+    if rev: X=W-X; x0,x1=W-x1,W-x0; tilt=-tilt
+    u=(X-x0)/(x1-x0); uc=np.clip(u,0,1)
+    cy=yc+tilt*(uc-.5)+curve*(4*uc*(1-uc)-.5)+wave*np.sin(uc*np.pi*2.2+rng.uniform(0,1))
+    wd=hw*(1-taper[0]*(1-uc.clip(0,.3)/.3)**2.2)*(1-taper[1]*((uc-.35).clip(0,1)/.65)**2.6); wd=wd+nz(rng,h,w,H*S*2,34*S)*.9
+    t=(Y-cy)/wd
+    # координаты вдоль щетины → рисунок полос тянется за мазком
+    ti=((t*.5+.5)*400+60).astype(np.float32); ui=(X*S).astype(np.float32)
+    def br(ct,cl):
+        n=nz(rng,520,w,ct,cl*S); return cv2.remap(n,ui,ti,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REFLECT)
+    k=400/(2*hw)
+    fine,mid,big=br(.75*k,90),br(2.2*k,130),br(5*k,200)
+    e0=br(.9*k,900)*.6+br(3*k,900)*.8; e1=br(.8*k,900)*.7+br(2.6*k,900)*.9
+    ed=np.minimum((X-x0-e0*rs*.5)/(2.2 if both is None else 2.2+rs*.18),(x1-X-e1*re*.5)/(2.2+re*.18))             # рваные концы
+    side=(1-np.abs(t))*wd/1.3+mid*.35+fine*.3
+    end=sm(late,1.04,u) if both is None else np.maximum(sm(late,1.04,u),sm(both,1.04,1-u))
+    fade=dry*(end*1.9+.12)
+    D=load+.75-fade+streak*(fine*.34+mid*.30+big*.16)*(.35+fade)+paper*(.16+.36*fade)
+    D=np.minimum(D,np.minimum(ed,side)+.4)
+    return D.astype(np.float32),(fine*.5+mid*.6+big*.3).astype(np.float32)
+def render(bw, bh, seed, deg, dry_from):
+    rng = np.random.default_rng(seed); W, H = bw + 2 * MX, bh + 2 * MY; h, w = H * S, W * S
+    R = lambda a, b: float(rng.uniform(a, b))
+    paper = nz(rng, h, w, 1.0 * S, 1.0 * S) * .6 + nz(rng, h, w, 2.3 * S, 2.3 * S) * .55
+    g = 8 if bw > 250 else 14; x0, x1 = MX - g, W - MX + g; k = min(1, bh / 44)
+    D, st = lay(rng, W, H, x0, x1, H / 2, bh / 2 + 2 + R(0, 2), curve=R(-1.5, 1.5), tilt=float(np.tan(np.radians(deg)) * (x1 - x0)),
+                dry=.66, rs=15 * k, re=15 * k, streak=1.35, load=1.2, late=R(*dry_from), both=R(*dry_from), paper=paper)
+    a = sm(.18, .62, D)
+    hgt = cv2.GaussianBlur(st * .42 + np.clip(D, 0, 1.2) * .9, (0, 0), .33 * S)
+    gy, gx = cv2.Sobel(hgt, cv2.CV_32F, 0, 1, ksize=3) * S / 8, cv2.Sobel(hgt, cv2.CV_32F, 1, 0, ksize=3) * S / 8
+    lum = 1 + np.clip(gy * .30 + gx * .12, -.24, .20) + st * .030 + paper * .012                       # бороздки от щетины
+    c = RED[None, None] * lum[..., None] + np.clip(lum - 1.06, 0, 1)[..., None] * .25
+    im = np.dstack([c[..., ::-1] * a[..., None], a]).astype(np.float32); im = cv2.resize(im, (W * FIN, H * FIN), interpolation=cv2.INTER_AREA)
+    im[..., :3] /= np.maximum(im[..., 3:], 1e-4)
     return (np.clip(im, 0, 1) * 255 + .5).astype(np.uint8)
 
-SEED = [3, 11, 24, 37, 41, 58, 66, 72]
-for i, c in enumerate(COL): cv2.imwrite(f'{OUT}/b{i}.webp', blob(SEED[i], 134, 44, c), [cv2.IMWRITE_WEBP_QUALITY, 88])
-for i in range(4): cv2.imwrite(f'{OUT}/w{i}.webp', blob(100 + i, 358, 52, COL[i]), [cv2.IMWRITE_WEBP_QUALITY, 88])
+if __name__ == '__main__':
+    q = [cv2.IMWRITE_WEBP_QUALITY, 86]
+    for i, d in enumerate(TILT): cv2.imwrite(f'{sys.argv[1]}/b{i}.webp', render(120, 32, 201 + i, d, (.80, .86)), q)
+    for i, d in enumerate(WIDE): cv2.imwrite(f'{sys.argv[1]}/w{i}.webp', render(326, 38, 301 + i, d, (.76, .82)), q)

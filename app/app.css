@@ -1,5 +1,5 @@
 /* Афиша Studio MYXA: мини-приложение (book/) и сайт (afisha/, studio/).
-   Чёрно-белая: белый фон, прямые углы, чёрные полосы-разделители; цвет — в картинках и в кнопках-кляксах (app/paint).
+   Чёрно-белая: белый фон, прямые углы, чёрные полосы-разделители; цвет — в картинках и в кнопках-мазках (app/paint).
    Одна колонка под телефон */
 :root {
   --paper: #ffffff;
@@ -7,7 +7,7 @@
   --ink: #111111;
   --muted: #595959;
   --err: #b3261e;
-  --red: #de1f2a;
+  --red: #d3131b;
   --display: "Neucha", "Comic Sans MS", cursive;
   --body: "PT Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
   color-scheme: light;
@@ -46,20 +46,21 @@ a { color: var(--ink); }
 .slot .free { font-size: 14px; color: var(--muted); }
 .slot .free.low { color: var(--ink); font-weight: 700; }
 .acts { display: grid; gap: 16px; justify-items: stretch; }
-.btn { border: 2px solid var(--ink); border-radius: 0; padding: 11px 14px; min-height: 44px; background: var(--ink); color: #fff; font: 700 15px/1.2 var(--body); cursor: pointer; text-align: center; text-decoration: none; display: inline-block; }
+.btn { border: 2px solid var(--ink); border-radius: 0; padding: 11px 12px; min-height: 44px; background: var(--ink); color: #fff; font: 700 16px/1.2 var(--body); cursor: pointer; text-align: center; text-decoration: none; display: inline-block; }
 .btn:hover { background: #3a3a3a; }
 .btn.ghost { background: #fff; color: var(--ink); }
-/* клякса краски (картинку ставит paint() в app.js); брызги выходят за край кнопки */
+/* мазок краски сухой кистью (картинку ставит paint() в app.js), он чуть шире кнопки */
 .btn.paint { position: relative; isolation: isolate; background: var(--red); color: #fff; border-color: transparent; }
 .btn.paint.blob { background: none; }
-.btn.blob::before { content: ""; position: absolute; z-index: -1; inset: -17px -22px; background: var(--blob) center / 100% 100% no-repeat; transition: transform .18s ease-out; pointer-events: none; }
-.btn.blob:hover::before { transform: scale(1.05) rotate(-1.2deg); }
+.btn.blob::before { content: ""; position: absolute; z-index: -1; inset: -10px -26px; background: var(--blob) center / 100% 100% no-repeat; transition: transform .18s ease-out; pointer-events: none; }
+.btn.blob.wide::before { inset: -7px -14px; }
+.btn.blob:hover::before { transform: scale(1.04); }
 .btn.blob:active::before { transform: scale(.95); }
 @media (prefers-reduced-motion: reduce) { .btn.blob::before { transition: none; } }
 .btn.ghost:hover { background: #ededed; }
 .btn:focus-visible, input:focus-visible, .step button:focus-visible, .back:focus-visible { outline: 3px solid #6b6b6b; outline-offset: 2px; }
 .btn:disabled { opacity: .5; cursor: default; }
-.btn.wide { width: 100%; margin: 8px 0; padding: 15px; font-size: 17px; }
+.btn.wide { width: 100%; margin: 8px 0; padding: 15px; font-size: 18px; }
 .prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); padding: 0 0 1px 1px; text-align: center; }
 .prices div { border: 1px solid var(--ink); margin: 0 0 -1px -1px; padding: 7px 2px; font-size: 13px; color: var(--muted); }
 .prices b { display: block; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
