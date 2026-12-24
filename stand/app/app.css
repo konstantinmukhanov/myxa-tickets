@@ -34,7 +34,7 @@ a { color: var(--accent); }
 .play .in { padding: 16px; display: grid; gap: 12px; }
 .title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .meta { color: var(--muted); font-size: 14px; }
-.about { margin: 0; font-size: 15px; }
+.about { margin: 0; font-size: 15px; white-space: pre-line; }
 #shows, #rep { display: grid; gap: 16px; }
 #rep { margin-top: 14px; }
 .slot { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
