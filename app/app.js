@@ -22,7 +22,7 @@
   document.getElementById('app').innerHTML =
     (stand ? '<div class="stand">Тестовый стенд: билеты ненастоящие</div>' : '') +
     '<main class="wrap">' +
-    '<header id="head"><div class="studio">Studio MYXA</div><h1>Афиша</h1></header>' +
+    '<header id="head" class="bar"><div class="studio">Studio MYXA</div><h1>Афиша</h1></header>' +
     '<div id="loading" class="msg">Загружаю афишу…</div>' +
     '<div id="fatal" class="msg hidden"></div>' +
     '<section id="list" class="wrap hidden" style="padding:0"><div id="mine" class="card mine hidden"><h2>Мои билеты</h2><div id="mineList"></div></div>' +
@@ -64,7 +64,7 @@
   if (tg) {
     tg.ready();
     tg.expand();
-    try { tg.setHeaderColor('#fbf3e8'); tg.setBackgroundColor('#fbf3e8'); } catch (e) {}
+    try { tg.setHeaderColor('#ffffff'); tg.setBackgroundColor('#ffffff'); } catch (e) {}
   }
 
   /* ---------- помощники ---------- */
@@ -256,7 +256,7 @@
     // репертуар: спектакли из листа «Спектакли», на которые сейчас нет показов
     var rest = Object.keys(state.plays).filter(function (t) { return !state.shows.some(function (s) { return s.title === t; }); });
     $('rep').classList.toggle('hidden', !rest.length);
-    $('rep').innerHTML = rest.length ? '<div><h2>Наш репертуар</h2><div class="sub">Новые показы этих спектаклей пока не объявлены</div></div>' +
+    $('rep').innerHTML = rest.length ? '<div><div class="bar"><h2>Наш репертуар</h2></div><div class="sub">Новые показы этих спектаклей пока не объявлены</div></div>' +
       rest.map(function (t) {
         var play = state.plays[t];
         return playHtml(t, play, [play.age, play.dur].filter(Boolean).map(esc).join(' · '), '', '');
@@ -303,7 +303,7 @@
     $('kinds').innerHTML = donate ? stepper('p', 'np', 'Сколько человек придёт', 'вместе с детьми')
       : [1, 2, 3, 4].filter(function (k) { return s.prices[k]; }).map(function (k) { return stepper(k, 'n' + k, 'Билет ' + forWhom(k), money(s.prices[k]) + ' дин.'); }).join('');
     screen('form');
-    if (tg) tg.MainButton.setParams({ color: '#8f6029', text_color: '#ffffff' });
+    if (tg) tg.MainButton.setParams({ color: '#111111', text_color: '#ffffff' });
     update();
   }
 
