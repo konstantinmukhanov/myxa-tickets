@@ -28,6 +28,10 @@
     .giftNote { color: #8e44ad; font-weight: 600; }
     .seg button.door.on { background: #1e8449; color: #fff; }
     .doorNote { color: #1e8449; font-weight: 600; }
+    .pay { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 12px; }
+    .pay button { border: 1px solid rgba(128,128,128,.35); background: transparent; color: var(--text); border-radius: 10px; padding: 11px; font: 600 15px/1 inherit; }
+    .pay button.on { background: #1e8449; border-color: #1e8449; color: #fff; }
+    .pay button.gift.on { background: #8e44ad; border-color: #8e44ad; }
     label.small { display: block; color: var(--hint); font-size: 13px; margin: 0 0 4px 2px; }
     select, input[type=text] { width: 100%; font: 16px inherit; padding: 11px 12px; border-radius: 10px;
       border: 1px solid rgba(128,128,128,.35); background: var(--bg); color: var(--text); }
@@ -71,6 +75,10 @@
       <label class="small" for="show">Показ на входе</label>
       <select id="show"></select>
     </div>
+    <div class="pay hidden" id="pay">
+      <button id="pMoney" class="on" type="button">💵 За деньги</button>
+      <button id="pGift" class="gift" type="button">🎁 Подарить</button>
+    </div>
     <div class="stats" id="stats"></div>
 
     <div id="card"><div class="t" id="cT"></div><div class="s" id="cS"></div><div class="c" id="cC"></div></div>
@@ -102,6 +110,7 @@
     };
     let mode = ['check', 'gift', 'door'].includes(store.get('mode')) ? store.get('mode') : 'sell';
     let busy = false;
+    let giving = false; // «Подарить» на входе: только на один билет
     let shows = [];
     const recent = [];
 
@@ -115,6 +124,15 @@
       const body = Object.assign({ action, initData: tg ? tg.initData : '' }, extra || {});
       const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
       return res.json();
+    }
+
+    const current = () => shows.find((s) => s.code === $('show').value) || {};
+
+    function setGiving(on) {
+      giving = on;
+      $('pMoney').classList.toggle('on', !on);
+      $('pGift').classList.toggle('on', on);
+      $('pay').classList.toggle('hidden', mode !== 'door' || !current().gift);
     }
 
     function haptic(level) {
@@ -137,7 +155,7 @@
         $('stats').innerHTML = 'Прошло <b>' + st.inPersons + '</b> из <b>' + st.soldPersons + '</b> мест по билетам' + gifts +
           (st.cap ? ' · зал ' + st.cap : '');
       } else if (mode === 'door') {
-        $('stats').innerHTML = 'По бумажным билетам прошло <b>' + st.inPersons + '</b> чел. · наличными <b>' + String(st.cash).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + '</b> дин.';
+        $('stats').innerHTML = 'По бумажным билетам прошло <b>' + st.inPersons + '</b> чел. · ' + (st.own ? 'у вас наличными' : 'наличными') + ' <b>' + String(st.cash).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + '</b> дин.';
       } else {
         $('stats').innerHTML = 'На этот показ занято <b>' + st.soldPersons + '</b>' + (st.cap ? ' из ' + st.cap : '') + ' мест' + gifts;
       }
@@ -151,6 +169,7 @@
       $('mCheck').classList.toggle('on', m === 'check');
       $('mDoor').classList.toggle('on', m === 'door');
       const atDoor = m === 'check' || m === 'door';
+      setGiving(false);
       $('showBox').classList.toggle('hidden', !atDoor);
       $('cont').checked = atDoor;
       $('card').className = '';
@@ -183,7 +202,7 @@
       $('scan').disabled = true;
       card('wait', 'Проверяю…', '', '');
       try {
-        const r = await call('scan', { mode, show: mode === 'check' || mode === 'door' ? $('show').value : '', code: text });
+        const r = await call('scan', { mode: mode === 'door' && giving ? 'doorgift' : mode, show: mode === 'check' || mode === 'door' ? $('show').value : '', code: text });
         if (!r.ok) {
           card('err', 'Ошибка', r.message || r.error || 'Сервер не ответил', '');
           haptic('err');
@@ -194,6 +213,7 @@
         haptic(res.level);
         remember(res, res.ticket ? res.ticket.code : String(text).slice(0, 12));
         if (res.stats) setStats(res.stats);
+        if (giving && res.level === 'ok') setGiving(false); // следующий билет — снова за деньги
         if (res.level === 'ok' && $('cont').checked) setTimeout(() => { if (!busy) scan(); }, 1300);
       } catch (e) {
         card('err', 'Нет связи', 'Проверьте интернет и попробуйте ещё раз.', '');
@@ -207,7 +227,7 @@
     function scan() {
       if ((mode === 'check' || mode === 'door') && !$('show').value) { card('warn', 'Выберите показ', '', ''); return; }
       if (!tg || !tg.showScanQrPopup) { card('err', 'Сканер недоступен', 'Обновите Telegram или введите код вручную.', ''); return; }
-      tg.showScanQrPopup({ text: mode === 'check' ? 'Билет на вход' : mode === 'door' ? 'Продажа на входе: билет' : mode === 'gift' ? 'Подарок: билет' : 'Продажа: билет' }, (data) => {
+      tg.showScanQrPopup({ text: mode === 'check' ? 'Билет на вход' : mode === 'door' ? (giving ? 'Подарок на входе: билет' : 'Продажа на входе: билет') : mode === 'gift' ? 'Подарок: билет' : 'Продажа: билет' }, (data) => {
         if (!data) return false;
         setTimeout(() => handle(data), 0);
         return true; // закрыть камеру и показать результат
@@ -240,6 +260,12 @@
       if (!r.ok) return fail(r.message || 'Нет доступа.');
       $('me').textContent = r.me.name + ' · ' + r.me.role;
       shows = r.shows || [];
+      if (!shows.length) return fail(r.me.role === 'админ' ? 'Ближайших показов нет. Добавьте их на лист «Показы».' : 'На ближайшие показы вы не назначены. Попросите администратора.');
+      // предпродажа и подарки — только сотрудникам и админам
+      const canSell = shows.some((s) => s.sell);
+      $('mSell').classList.toggle('hidden', !canSell);
+      $('mGift').classList.toggle('hidden', !canSell);
+      if (!canSell && mode !== 'door') mode = 'check';
       const sel = $('show');
       sel.innerHTML = shows.map((s) => '<option value="' + s.code + '">' + s.label.replace(/</g, '&lt;') + '</option>').join('');
       const saved = store.get('show');
@@ -254,7 +280,9 @@
     $('mGift').addEventListener('click', () => setMode('gift'));
     $('mCheck').addEventListener('click', () => setMode('check'));
     $('mDoor').addEventListener('click', () => setMode('door'));
-    $('show').addEventListener('change', () => { store.set('show', $('show').value); $('card').className = ''; loadStats(); });
+    $('show').addEventListener('change', () => { store.set('show', $('show').value); $('card').className = ''; setGiving(false); loadStats(); });
+    $('pMoney').addEventListener('click', () => { $('card').className = ''; setGiving(false); });
+    $('pGift').addEventListener('click', () => { $('card').className = ''; setGiving(true); });
     $('scan').addEventListener('click', scan);
     $('go').addEventListener('click', () => { const v = $('manual').value.trim(); if (v) { $('manual').value = ''; handle(v); } });
     $('manual').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
