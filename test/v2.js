@@ -52,7 +52,7 @@ ok('настройка: «Спектакли», новые колонки, кн�
   tkEnsureSheets_(SpreadsheetApp.getActive());
   [show('D-2001-18', 'Соловей', '20.01.2027', '18:00', 10, 'донат'),
     show('B-2101-16', 'Финдус и Рождество', '21.01.2027', '16:00', 26, 'да', { link: 'https://tickets.example/findus' }),
-    show('L-2201-15', 'Почтальон для Клауса', '22.01.2027', '15:00', 0, 'ссылка', { link: 'https://tickets.example/klaus' }),
+    show('L-2201-15', 'Почтальон для Клауса', '22.01.2027', '15:00', 0, 'онлайн', { link: 'https://tickets.example/klaus' }),
     show('N-2301-15', 'Без брони', '23.01.2027', '15:00', 50, ''),
   ].forEach((r) => S.sheets['Показы'].appendRow(r));
   const n = mark();
@@ -79,6 +79,25 @@ ok('афиша: три типа показов, ссылка на онлайн-�
   assert.deepStrictEqual(old.shows.map((s) => s.code), ['B-2101-16']);
   assert(!('kind' in old.shows[0]) && !('plays' in old) && !('email' in old));
   assert.deepStrictEqual(rb(ANNA, { action: 'init', v: undefined }).shows.map((s) => s.code), ['B-2101-16']);
+});
+
+ok('только онлайн: слова «онлайн» и «ссылка», цены видны, забронировать нельзя, без ссылки в афишу не попадает', () => {
+  ['онлайн', 'Онлайн', 'только через ссылку', 'ссылка', 'online'].forEach((v, i) => assert.strictEqual(tkKind_(v), i === 2 ? '' : 'link', v));
+  const l = showOf(rb(null, { action: 'public' }), 'L-2201-15');
+  assert.deepStrictEqual([l.kind, l.open, l.free, l.link], ['link', false, 0, 'https://tickets.example/klaus']);
+  assert.deepStrictEqual(l.prices, { 1: 2000, 2: 3600, 3: 5100, 4: 6400 });
+  const before = rows('Брони').length;
+  const r = rb(ANNA, { action: 'book', show: 'L-2201-15', name: 'Анна', n: { 1: 1 } });
+  assert(!r.ok && rows('Брони').length === before, JSON.stringify(r));
+  const row = S.sheets['Показы'].rows.find((x) => x[0] === 'L-2201-15');
+  const link = row[18];
+  row[18] = '';
+  assert(tkCheckShowText_(tkShow_('L-2201-15')).includes('без неё он не попадёт в афишу'));
+  rbCacheClear_();
+  assert(!showOf(rb(null, { action: 'public' }), 'L-2201-15'));
+  row[18] = link;
+  rbCacheClear_();
+  assert(tkCheckShowText_(tkShow_('L-2201-15')).includes('Только онлайн-продажа, брони за наличные нет'));
 });
 
 ok('показ на чужой площадке: её адрес и карта, без домофона студии', () => {

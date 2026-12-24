@@ -6,7 +6,7 @@
  * Тип показа — колонка «Бронь» листа «Показы»:
  *   «да» / «выкуп» — бронь с выкупом наличными (кому писать — колонка «Контакт для выкупа», пусто — Анастасии); выкуп отмечают в служебном боте, потом зрителю уходят билеты с QR;
  *   «донат»        — запись бесплатная, билет с QR (один на компанию) уходит сразу;
- *   «ссылка»       — только кнопка «Купить онлайн» (колонка «Ссылка на продажу»).
+ *   «онлайн»       — билеты только онлайн, брони за наличные нет: цены и кнопка «Купить онлайн» (колонка «Ссылка на продажу»); «ссылка» — то же.
  * Канал зрителя: Telegram (пишет бот-напоминалка, свойство BOT_TOKEN) или email (письма отправляет «Почтальон.gs»
  * из почты студии: свойства MAIL_URL и MAIL_KEY; выключить — RB_EMAIL = нет).
  * Команде пишет служебный бот (TK_BOT_TOKEN). Телефон для выкупа без Telegram — свойство RB_PHONE.
@@ -387,7 +387,7 @@ function rbShowJson_(x, held, v2) {
   const own = s.book;
   const free = own ? rbFree_(s, held) : 0;
   const prices = {};
-  if (s.kind === 'buy') [1, 2, 3, 4].forEach(function (k) { if (rbPrice_(s, k) > 0) prices[k] = rbPrice_(s, k); });
+  if (s.kind !== 'donate') [1, 2, 3, 4].forEach(function (k) { if (rbPrice_(s, k) > 0) prices[k] = rbPrice_(s, k); });
   const out = {
     code: s.code, title: s.title, time: s.time, day: rbDay_(x.start), weekday: rbWeekdayFull_(x.start),
     date: tkShortDate_(s.date), age: s.age, venue: s.venue, addr: s.addr,

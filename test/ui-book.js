@@ -29,7 +29,7 @@ const show = (code, title, date, time, cap, kind, url, o) => {
   show('B-2101-16', 'Финдус и Рождество', '21.01.2027', '16:00', 26, 'да'),
   show('B-2101-18', 'Финдус и Рождество', '21.01.2027', '18:00', 26, 'да', 'https://tickets.example/findus'),
   show('B-2301-18', 'Финдус и Рождество', '23.01.2027', '18:00', 22, 'да', 'https://tickets.example/findus23'),
-  show('L-2201-15', 'Почтальон для Клауса', '22.01.2027', '15:00', '', 'ссылка', 'https://tickets.example/klaus', { 7: 'KC Grad', 10: 'Braće Krsmanović 4, Beograd', 11: '7–12 лет' }),
+  show('L-2201-15', 'Почтальон для Клауса', '22.01.2027', '15:00', '', 'онлайн', 'https://tickets.example/klaus', { 5: 2500, 6: 8000, 9: 6750, 12: '', 7: 'KC Grad', 10: 'Braće Krsmanović 4, Beograd', 11: '7–12 лет' }),
 ].forEach((r) => S.sheets['Показы'].appendRow(r));
 const appUrl = rbSetup().replace('https://konstantinmukhanov.github.io/myxa-tickets/', 'https://pages.test/');
 const plays = S.sheets['Спектакли'].rows;
@@ -103,6 +103,8 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   const list = nb(await page.textContent('#shows'));
   check(/чт, 21 января · 16:00/.test(list) && /Свободно 4 места из 26/.test(list) && /Вход за донат/.test(list) && /40 минут/.test(list), 'афиша: ' + list);
   check(/Для брони мест нет/.test(list), 'наши места кончились, онлайн-продажа осталась');
+  check(/Билеты только онлайн/.test(list) && /2 500на 1, дин\.6 750на 38 000на 4/.test(list), 'цены у показа только онлайн: ' + list);
+  check(!(await page.$('[data-book="L-2201-15"]')), 'кнопки брони у показа только онлайн нет');
   check(await page.$$eval('[data-buy]', (a) => a.length) === 3, 'кнопки «Купить онлайн»');
   const rep = nb(await page.textContent('#rep'));
   check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);
