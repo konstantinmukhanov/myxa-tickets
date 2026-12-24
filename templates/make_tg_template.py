@@ -1,7 +1,7 @@
 """Макет билета для Telegram: вертикальная картинка 1080 × 1350, одна на билет.
 
-Использование: python3 make_tg_template.py <картинка спектакля.jpg> <цвет акцента RRGGBB> <выход.pptx> [dark] [размер названия, px]
-dark — картинка тёмная, надписи на ней светлые.
+Использование: python3 make_tg_template.py <картинка спектакля.jpg> <цвет акцента RRGGBB> <выход.pptx> [dark] [размер названия, px] [bg=RRGGBB]
+dark — картинка тёмная, надписи на ней светлые. bg — фон под QR (по умолчанию кремовый); на белом у QR тонкая рамка.
 Картинка — горизонтальная, размером с билет; она занимает верх. Ниже — QR и данные показа.
 Метки для бота: {{QR}} (фигура, которую бот заменит на QR), {{СПЕКТАКЛЬ}}, {{ДАТА}}, {{ВРЕМЯ}},
 {{БИЛЕТ}}, {{КОД}}, {{АДРЕС}}. Файл загружается на Диск с преобразованием в Google Презентацию.
@@ -17,6 +17,7 @@ from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 art, accent, out = sys.argv[1], RGBColor.from_string(sys.argv[2]), sys.argv[3]
 dark = 'dark' in sys.argv[4:]
 title_px = next((int(a) for a in sys.argv[4:] if a.isdigit()), 52)
+page = next((a[3:] for a in sys.argv[4:] if a.startswith('bg=')), 'FBF3E8').upper()
 
 PX = 6350  # EMU в одном пикселе при ширине 1080 px = 7,5 дюйма
 W, H = 1080, 1350
@@ -61,7 +62,7 @@ def text(x, y, w, h, s, size_px, bold=False, color=INK, align=PP_ALIGN.CENTER, f
 
 
 # фон
-rect(0, 0, W, H, CREAM)
+rect(0, 0, W, H, RGBColor.from_string(page))
 
 # картинка спектакля сверху во всю ширину
 iw, ih = Image.open(art).size
@@ -76,7 +77,11 @@ text(540, 350, 520, 50, '{{ДАТА}} · {{ВРЕМЯ}}', 36, bold=True, color=R
 # QR на белой подложке
 qr_box = 560
 qx, qy = (W - qr_box) // 2, art_h + 40
-rect(qx, qy, qr_box, qr_box, WHITE, MSO_SHAPE.ROUNDED_RECTANGLE).adjustments[0] = 0.04
+frame = rect(qx, qy, qr_box, qr_box, WHITE, MSO_SHAPE.ROUNDED_RECTANGLE)
+frame.adjustments[0] = 0.04
+if page == 'FFFFFF':
+    frame.line.color.rgb = RGBColor(0xD9, 0xD9, 0xD9)
+    frame.line.width = Pt(1)
 qr_size = 500
 q = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, px((W - qr_size) // 2), px(qy + (qr_box - qr_size) // 2), px(qr_size), px(qr_size))
 q.fill.solid()
