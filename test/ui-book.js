@@ -65,7 +65,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
       else if (u.host !== 'pages.test') return r.fulfill({ body: '' });
       p = p.replace(/^\/stand\//, '/');
       const file = path.join(root, p);
-      const type = { '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css', '.js': 'text/javascript' }[path.extname(p)] || 'text/html';
+      const type = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.css': 'text/css', '.js': 'text/javascript' }[path.extname(p)] || 'text/html';
       return fs.existsSync(file) ? r.fulfill({ contentType: type, body: fs.readFileSync(file) }) : r.fulfill({ status: 404, body: '' });
     });
     return ctx;

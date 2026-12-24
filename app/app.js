@@ -30,7 +30,7 @@
     '<section id="where" class="hidden"><div class="card">' +
       '<button class="back" data-go="list" type="button">← Афиша</button>' +
       '<div><b id="wTitle"></b><div class="sub" id="wWhen"></div></div><h3 style="margin:0">Куда прислать билет?</h3>' +
-      '<a class="btn wide" id="wTg" href="#">В Telegram</a><button class="btn wide ghost" id="wMail" type="button">На email</button>' +
+      '<a class="btn wide" id="wTg" href="#">В Telegram</a><button class="btn wide" id="wMail" type="button">На email</button>' +
       '<p class="note">Туда же придёт напоминание за сутки до спектакля.</p></div></section>' +
     '<section id="form" class="hidden"><form class="card" id="f" novalidate>' +
       '<button class="back" id="backBtn" data-go="list" type="button">← Афиша</button>' +
@@ -85,6 +85,7 @@
   function fatal(text, again) {
     $('fatal').innerHTML = '<p>' + esc(text) + '</p>' + (again ? '<button class="btn" type="button">Попробовать ещё раз</button>' : '');
     if (again) $('fatal').querySelector('button').onclick = again;
+    paint($('fatal'), 0);
     screen('fatal');
   }
   function err(id, text) {
@@ -148,6 +149,27 @@
     try { fetch(API.replace('?tk=rb', '?tk=hit'), { method: 'POST', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).catch(function () {}); } catch (e) {}
   }
 
+  /* ---------- кнопки-кляксы ---------- */
+  // порядок цветов — как у картинок в app/paint (templates/make_paint.py): соседние кнопки всегда разные
+  var PAINT = [['#e3202b', 1], ['#1f55e0', 1], ['#ffc917', 0], ['#d61c86', 1], ['#0e8241', 1], ['#ff7a1a', 0], ['#14bdc4', 0], ['#7434db', 1]];
+  var paintDir = (document.querySelector('script[src*="app/app.js"]') || { src: '' }).src.replace(/app\.js.*$/, 'paint/');
+  /** Красит кнопки по очереди, начиная с цвета from. Пока картинка не пришла, кнопка — цветной прямоугольник. */
+  function paint(root, from) {
+    var i = from || 0;
+    Array.prototype.forEach.call(root.querySelectorAll('.btn:not(.ghost)'), function (b) {
+      var wide = b.classList.contains('wide');
+      var n = i++ % (wide ? 4 : PAINT.length);
+      var url = paintDir + (wide ? 'w' : 'b') + n + '.webp';
+      b.classList.remove('blob');
+      b.setAttribute('data-paint', n);
+      b.style.setProperty('--paint', PAINT[n][0]);
+      b.style.color = PAINT[n][1] ? '#fff' : '#111';
+      var img = new Image();
+      img.onload = function () { b.style.setProperty('--blob', 'url("' + url + '")'); b.classList.add('blob'); };
+      img.src = url;
+    });
+  }
+
   /* ---------- афиша ---------- */
   function load() {
     screen('loading');
@@ -197,7 +219,7 @@
       acts = !tg && !state.email && state.bot ? '<a class="btn" data-book="' + esc(s.code) + '" href="' + esc(botUrl(s)) + '">' + verb + '</a>'
         : '<button class="btn" data-book="' + esc(s.code) + '" type="button">' + verb + '</button>';
     }
-    if (s.link) acts += '<a class="btn' + (acts ? ' ghost' : '') + '" data-buy="' + esc(s.code) + '" href="' + esc(s.link) + '" target="_blank" rel="noopener">Купить онлайн</a>';
+    if (s.link) acts += '<a class="btn" data-buy="' + esc(s.code) + '" href="' + esc(s.link) + '" target="_blank" rel="noopener">Купить онлайн</a>';
     return '<div class="slot"><div><div class="when">' + esc(s.day) + ' · ' + esc(s.time) + '</div><div class="free' + (low ? ' low' : '') + '">' + free + '</div></div>' +
       '<div class="acts">' + acts + '</div></div>';
   }
@@ -261,6 +283,7 @@
         var play = state.plays[t];
         return playHtml(t, play, [play.age, play.dur].filter(Boolean).map(esc).join(' · '), '', '');
       }).join('') : '';
+    paint($('list'), 0);
     screen('list');
     clipAbouts();
   }
@@ -303,7 +326,11 @@
     $('kinds').innerHTML = donate ? stepper('p', 'np', 'Сколько человек придёт', 'вместе с детьми')
       : [1, 2, 3, 4].filter(function (k) { return s.prices[k]; }).map(function (k) { return stepper(k, 'n' + k, 'Билет ' + forWhom(k), money(s.prices[k]) + ' дин.'); }).join('');
     screen('form');
-    if (tg) tg.MainButton.setParams({ color: '#111111', text_color: '#ffffff' });
+    if (tg) { // большая кнопка Телеграма кляксой быть не может — берёт цвет нажатой
+      var from = document.querySelector('[data-book="' + s.code + '"]');
+      var tone = PAINT[(from && from.getAttribute('data-paint')) || 0];
+      tg.MainButton.setParams({ color: tone[0], text_color: tone[1] ? '#ffffff' : '#111111' });
+    }
     update();
   }
 
@@ -481,6 +508,7 @@
       '<div class="err hidden" id="mErr" role="alert"></div><div class="row">' +
       (b.canCancel ? '<button class="btn ghost" id="mCancel" type="button">' + (donate ? 'Не приду' : 'Отменить бронь') + '</button>' : '') +
       '<button class="btn ghost" id="mList" type="button">К афише</button></div>';
+    paint($('myBox'), 4);
     screen('my');
     $('mList').onclick = function () { history.replaceState(null, '', myUrl('').replace(/[?&]my=$/, '')); load(); };
     if (b.canCancel) $('mCancel').onclick = function () {
@@ -529,6 +557,11 @@
     tg.MainButton.onClick(submit);
     tg.BackButton.onClick(renderList);
   }
+
+  paint($('where'), 1);
+  paint($('form'), 0);
+  paint($('codeBox'), 3);
+  paint($('done'), 4);
 
   var my = q.get('my');
   if (my && !tg) return loadMy(my);
