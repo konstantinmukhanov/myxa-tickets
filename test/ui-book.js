@@ -106,6 +106,8 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(/Билеты только онлайн/.test(list) && /2 500на 1, дин\.6 750на 38 000на 4/.test(list), 'цены у показа только онлайн: ' + list);
   check(!(await page.$('[data-book="L-2201-15"]')), 'кнопки брони у показа только онлайн нет');
   check(await page.$$eval('[data-buy]', (a) => a.length) === 3, 'кнопки «Купить онлайн»');
+  const holds = await page.$$eval('#list .hold', (a) => a.map((x) => x.closest('.card').querySelector('h2').textContent));
+  check(holds.length === 1 && holds[0] === 'Финдус и Рождество', 'срок выкупа — только у спектакля с бронью: ' + holds);
   const rep = nb(await page.textContent('#rep'));
   check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);
   check(!/Соловей|Финдус|Клаус/.test(rep), 'спектакли с показами в репертуаре не повторяются');
@@ -131,6 +133,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(await page.isDisabled('button[data-k="4"][data-d="1"]'), '4 + 4 > 6 мест — «+» выключен');
   check(nb(await page.textContent('#tSum')) === '7 100 дин.', 'сумма');
   check(nb(await page.evaluate(() => window.__mb.text)) === 'Забронировать · 7 100 дин.', 'главная кнопка');
+  check(await page.isVisible('#fHold .hold'), 'срок выкупа в форме');
   await shot(page, 'b2-form');
   await page.evaluate(() => window.__mb.cb());
   await page.waitForSelector('#done:not(.hidden)');
@@ -146,6 +149,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   await page.click('button[data-k="p"][data-d="1"]');
   await page.click('button[data-k="p"][data-d="1"]');
   check((await page.evaluate(() => window.__mb.text)) === 'Записаться · 3 человека', 'кнопка записи');
+  check(!(await page.isVisible('#fHold')), 'за донат срока выкупа нет');
   await shot(page, 'b6-donate');
   await page.evaluate(() => window.__mb.cb());
   await page.waitForSelector('#done:not(.hidden)');

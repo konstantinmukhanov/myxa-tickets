@@ -26,7 +26,7 @@
     '<div id="loading" class="msg">Загружаю афишу…</div>' +
     '<div id="fatal" class="msg hidden"></div>' +
     '<section id="list" class="wrap hidden" style="padding:0"><div id="mine" class="card mine hidden"><h2>Мои билеты</h2><div id="mineList"></div></div>' +
-      '<div id="shows"></div><div id="rules" class="note"></div><div id="rep"></div></section>' +
+      '<div id="shows"></div><div id="rep"></div></section>' +
     '<section id="where" class="hidden"><div class="card">' +
       '<button class="back" data-go="list" type="button">← Афиша</button>' +
       '<div><b id="wTitle"></b><div class="sub" id="wWhen"></div></div><h3 style="margin:0">Куда прислать билет?</h3>' +
@@ -40,7 +40,7 @@
       '<div class="mail"><label for="contact">Телефон или @ник в Telegram, если хотите</label><input type="text" id="contact" maxlength="40" autocomplete="tel"></div>' +
       '<div id="kinds"></div>' +
       '<div class="total"><span id="tSeats"></span><span id="tSum"></span></div>' +
-      '<div class="note" id="fNote"></div>' +
+      '<div id="fHold"></div><div class="note" id="fNote"></div>' +
       '<div class="note mail">Email и телефон нужны только для этой брони. Рекламу не присылаем, через месяц после спектакля данные удаляем.</div>' +
       '<div class="err hidden" id="fErr" role="alert"></div>' +
       '<button class="btn wide" id="submit" type="submit" disabled></button></form></section>' +
@@ -202,6 +202,9 @@
       '<div class="acts">' + acts + '</div></div>';
   }
 
+  /** Срок выкупа: у каждого спектакля с бронью и ещё раз в форме, рядом с кнопкой. */
+  var HOLD = '<div class="hold"><b>Бронь нужно выкупить в течение суток</b>Наличными и не позже чем за 2 часа до начала, иначе места освободятся. Кому написать, будет в подтверждении брони.</div>';
+
   /** Карточка спектакля: в афише — с ценами и показами, в репертуаре — только о спектакле. */
   function playHtml(title, play, meta, place, more) {
     return '<article class="card play">' + (play.img ? '<img src="' + esc(play.img) + '" alt="" width="982" height="451" loading="lazy">' : '') + '<div class="in">' +
@@ -238,21 +241,19 @@
       if (!groups[k]) { groups[k] = []; order.push(k); }
       groups[k].push(s);
     });
-    var kinds = {};
     $('shows').innerHTML = order.map(function (k) {
       var list = groups[k];
       var s = list[0];
       var kind = kindOf(s);
-      kinds[kind] = 1;
       var play = state.plays[s.title] || {};
       var meta = [s.age || play.age, play.dur].filter(Boolean).map(esc).join(' · ');
       var place = [s.venue, s.addr].filter(Boolean).join(', ');
       var money4 = kind === 'donate' ? '<div class="meta"><b style="color:var(--ink)">Вход за донат</b> — сумму выбираете сами</div>'
         : Object.keys(s.prices || {}).length ? '<div class="prices" aria-label="Цена билета в динарах">' + [1, 2, 3, 4].filter(function (n) { return s.prices[n]; }).map(function (n) {
           return '<div><b>' + money(s.prices[n]) + '</b>' + (n === 1 ? 'на 1, дин.' : 'на ' + n) + '</div>'; }).join('') + '</div>' : '';
-      return playHtml(s.title, play, meta, place, money4 + '<div>' + list.map(slotHtml).join('') + '</div>');
+      var rule = kind === 'buy' && list.some(function (x) { return x.open && x.free; }) ? HOLD : '';
+      return playHtml(s.title, play, meta, place, money4 + rule + '<div>' + list.map(slotHtml).join('') + '</div>');
     }).join('') || '<div class="msg">Ближайших спектаклей пока нет.</div>';
-    $('rules').innerHTML = kinds.buy ? 'Бронь держим сутки, но не позже чем до 2 часов перед началом. За это время билеты нужно выкупить наличными: кому написать, будет в подтверждении брони.' : '';
     // репертуар: спектакли из листа «Спектакли», на которые сейчас нет показов
     var rest = Object.keys(state.plays).filter(function (t) { return !state.shows.some(function (s) { return s.title === t; }); });
     $('rep').classList.toggle('hidden', !rest.length);
@@ -290,6 +291,8 @@
     if (!$('name').value) $('name').value = state.me.name || '';
     $('nick').textContent = state.me.nick ? 'Telegram: ' + state.me.nick : '';
     Array.prototype.forEach.call(document.querySelectorAll('.mail'), function (el) { el.classList.toggle('hidden', !!tg); });
+    $('fHold').innerHTML = donate ? '' : HOLD;
+    $('fHold').classList.toggle('hidden', donate);
     $('fNote').textContent = donate ? 'Вход за донат. На всех один билет с QR, до ' + s.maxSeats + ' человек. Запись открыта до: ' + s.closesAt + '.'
       : 'В одной брони до ' + s.maxSeats + ' мест. Бронь открыта до: ' + s.closesAt + '.';
     err('fErr', '');
