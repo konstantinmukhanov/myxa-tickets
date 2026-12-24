@@ -1,6 +1,7 @@
 """Макет билета для Telegram: вертикальная картинка 1080 × 1350, одна на билет.
 
-Использование: python3 make_tg_template.py <картинка спектакля.jpg> <цвет акцента RRGGBB> <выход.pptx>
+Использование: python3 make_tg_template.py <картинка спектакля.jpg> <цвет акцента RRGGBB> <выход.pptx> [dark] [размер названия, px]
+dark — картинка тёмная, надписи на ней светлые.
 Картинка — горизонтальная, размером с билет; она занимает верх. Ниже — QR и данные показа.
 Метки для бота: {{QR}} (фигура, которую бот заменит на QR), {{СПЕКТАКЛЬ}}, {{ДАТА}}, {{ВРЕМЯ}},
 {{БИЛЕТ}}, {{КОД}}, {{АДРЕС}}. Файл загружается на Диск с преобразованием в Google Презентацию.
@@ -14,6 +15,8 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 
 art, accent, out = sys.argv[1], RGBColor.from_string(sys.argv[2]), sys.argv[3]
+dark = 'dark' in sys.argv[4:]
+title_px = next((int(a) for a in sys.argv[4:] if a.isdigit()), 52)
 
 PX = 6350  # EMU в одном пикселе при ширине 1080 px = 7,5 дюйма
 W, H = 1080, 1350
@@ -65,10 +68,10 @@ iw, ih = Image.open(art).size
 art_h = round(W * ih / iw)
 slide.shapes.add_picture(art, px(0), px(0), px(W), px(art_h))
 
-# название поверх светлой части картинки (справа)
-text(560, 150, 480, 40, 'Studio MYXA', 26, color=GREY)
-text(540, 195, 520, 150, '{{СПЕКТАКЛЬ}}', 52, bold=True, color=INK)
-text(540, 350, 520, 50, '{{ДАТА}} · {{ВРЕМЯ}}', 36, bold=True, color=accent)
+# название поверх свободной части картинки (справа)
+text(560, 150, 480, 40, 'Studio MYXA', 26, color=RGBColor(0xC9, 0xBB, 0xAA) if dark else GREY)
+text(540, 195, 520, 150, '{{СПЕКТАКЛЬ}}', title_px, bold=True, color=CREAM if dark else INK)
+text(540, 350, 520, 50, '{{ДАТА}} · {{ВРЕМЯ}}', 36, bold=True, color=RGBColor(0xF0, 0xB8, 0x74) if dark else accent)
 
 # QR на белой подложке
 qr_box = 560
