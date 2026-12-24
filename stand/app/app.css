@@ -1,5 +1,6 @@
 /* Афиша Studio MYXA: мини-приложение (book/) и сайт (afisha/, studio/).
-   Чёрно-белая: белый фон, прямые углы, чёрные полосы-разделители; цвет — только в картинках. Одна колонка под телефон */
+   Чёрно-белая: белый фон, прямые углы, чёрные полосы-разделители; цвет — в картинках и в кнопках-кляксах (app/paint).
+   Одна колонка под телефон */
 :root {
   --paper: #ffffff;
   --line: #d6d6d6;
@@ -38,19 +39,25 @@ a { color: var(--ink); }
 #shows, #rep { display: grid; gap: 20px; }
 #rep { margin-top: 24px; }
 #rep .sub { margin-top: 12px; text-align: right; }
-.slot { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
-.slot:last-child { padding-bottom: 0; }
+.slot { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 18px 0; border-top: 1px solid var(--line); }
+.slot:last-child { padding-bottom: 8px; }
 .slot .when { font-weight: 700; font-variant-numeric: tabular-nums; }
 .slot .free { font-size: 14px; color: var(--muted); }
 .slot .free.low { color: var(--ink); font-weight: 700; }
-.acts { display: grid; gap: 6px; justify-items: stretch; }
+.acts { display: grid; gap: 20px; justify-items: stretch; }
 .btn { border: 2px solid var(--ink); border-radius: 0; padding: 11px 14px; min-height: 44px; background: var(--ink); color: #fff; font: 700 15px/1.2 var(--body); cursor: pointer; text-align: center; text-decoration: none; display: inline-block; }
-.btn:hover { background: #3a3a3a; }
+/* клякса краски (цвет и картинку ставит paint() в app.js); брызги выходят за край кнопки */
+.btn:not(.ghost) { position: relative; isolation: isolate; background: var(--paint, var(--ink)); border-color: transparent; }
+.btn.blob { background: none; }
+.btn.blob::before { content: ""; position: absolute; z-index: -1; inset: -17px -22px; background: var(--blob) center / 100% 100% no-repeat; transition: transform .18s ease-out; pointer-events: none; }
+.btn.blob:hover::before { transform: scale(1.05) rotate(-1.2deg); }
+.btn.blob:active::before { transform: scale(.95); }
+@media (prefers-reduced-motion: reduce) { .btn.blob::before { transition: none; } }
 .btn.ghost:hover { background: #ededed; }
 .btn:focus-visible, input:focus-visible, .step button:focus-visible, .back:focus-visible { outline: 3px solid #6b6b6b; outline-offset: 2px; }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.ghost { background: #fff; color: var(--ink); }
-.btn.wide { width: 100%; padding: 15px; font-size: 17px; }
+.btn.wide { width: 100%; margin: 8px 0; padding: 15px; font-size: 17px; }
 .prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); padding: 0 0 1px 1px; text-align: center; }
 .prices div { border: 1px solid var(--ink); margin: 0 0 -1px -1px; padding: 7px 2px; font-size: 13px; color: var(--muted); }
 .prices b { display: block; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
@@ -61,7 +68,7 @@ a { color: var(--ink); }
 .mine .b:last-child { padding-bottom: 0; }
 .st { font-size: 14px; font-weight: 700; }
 .st.wait { text-decoration: underline; text-underline-offset: 3px; }
-.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.row { display: flex; gap: 16px 24px; flex-wrap: wrap; }
 label { font-size: 14px; color: var(--muted); display: block; margin-bottom: 4px; }
 input { width: 100%; font: 16px var(--body); padding: 12px; border-radius: 0; border: 1px solid var(--ink); background: #fff; color: var(--ink); }
 #code { font-size: 26px; letter-spacing: 8px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -82,4 +89,4 @@ input { width: 100%; font: 16px var(--body); padding: 12px; border-radius: 0; bo
 .qr { display: grid; justify-items: center; gap: 6px; background: #fff; border: 1px solid var(--ink); padding: 16px; }
 .qr img { width: min(240px, 100%); height: auto; aspect-ratio: 1; }
 .qr .c { font: 700 18px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; }
-@media (max-width: 350px) { .slot { grid-template-columns: 1fr; } .prices { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 350px) { .slot { grid-template-columns: 1fr; } .acts { justify-items: start; padding: 6px 0 0 8px; } .prices { grid-template-columns: 1fr 1fr; } }
