@@ -207,8 +207,25 @@
     return '<article class="card play">' + (play.img ? '<img src="' + esc(play.img) + '" alt="" width="982" height="451" loading="lazy">' : '') + '<div class="in">' +
       '<div><div class="title-row"><h2>' + esc(title) + '</h2>' + (meta ? '<span class="meta">' + meta + '</span>' : '') + '</div>' +
       (place ? '<div class="meta">' + esc(place) + '</div>' : '') + '</div>' +
-      (play.about ? '<p class="about">' + esc(play.about) + '</p>' : '') + more + '</div></article>';
+      (play.about ? '<div><p class="about clip">' + esc(play.about) + '</p><button class="more hidden" type="button" aria-expanded="false">Подробнее</button></div>' : '') + more + '</div></article>';
   }
+
+  /** Длинные описания свёрнуты до трёх строк; кнопка — только там, где что-то скрыто. */
+  function clipAbouts() {
+    Array.prototype.forEach.call(document.querySelectorAll('.about.clip'), function (p) {
+      p.nextSibling.classList.toggle('hidden', p.scrollHeight <= p.clientHeight + 4);
+    });
+  }
+  $('list').addEventListener('click', function (e) {
+    var b = e.target.closest('button.more');
+    if (!b) return;
+    var open = b.previousSibling.classList.toggle('clip') === false;
+    b.textContent = open ? 'Свернуть' : 'Подробнее';
+    b.setAttribute('aria-expanded', String(open));
+    if (!open) { var card = b.closest('.card'); if (card.getBoundingClientRect().top < 0) card.scrollIntoView(); }
+  });
+  window.addEventListener('resize', clipAbouts);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(clipAbouts);
 
   function renderList() {
     $('mine').classList.toggle('hidden', !state.mine.length);
@@ -245,6 +262,7 @@
         return playHtml(t, play, [play.age, play.dur].filter(Boolean).map(esc).join(' · '), '', '');
       }).join('') : '';
     screen('list');
+    clipAbouts();
   }
 
   /* ---------- выбор канала ---------- */
