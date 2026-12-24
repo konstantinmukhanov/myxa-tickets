@@ -149,14 +149,14 @@
     try { fetch(API.replace('?tk=rb', '?tk=hit'), { method: 'POST', credentials: 'omit', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).catch(function () {}); } catch (e) {}
   }
 
-  /* ---------- кнопки-кляксы ---------- */
-  // Одна клякса на карточку, на случайной кнопке; остальные кнопки строгие. Выбор держится, пока афиша открыта.
-  // Все кляксы красные, разные только формы: app/paint, b0…b7 и широкие w0…w3 (templates/make_paint.py).
-  var RED = '#de1f2a';
+  /* ---------- кнопки-мазки ---------- */
+  // Один мазок на карточку, на случайной кнопке; остальные кнопки строгие. Выбор держится, пока афиша открыта.
+  // Все мазки красные, у каждого своя форма и наклон: app/paint, b0…b7 и широкие w0…w3 (templates/make_paint.py).
+  var RED = '#d3131b';
   var paintSrc = (document.querySelector('script[src*="app/app.js"]') || { src: '' }).src;
   var paintDir = paintSrc.replace(/app\.js.*$/, 'paint/'), paintV = (paintSrc.match(/\?.*$/) || [''])[0];
   var form = Math.floor(Math.random() * 8), picks = {};
-  /** Красит одну кнопку кляксой формы n. Пока картинка не пришла, кнопка — красный прямоугольник. */
+  /** Красит одну кнопку мазком n. Пока картинка не пришла, кнопка — красный прямоугольник. */
   function paint(b, n) {
     var url = paintDir + (b.classList.contains('wide') ? 'w' + n % 4 : 'b' + n % 8) + '.webp' + paintV;
     b.classList.add('paint');
@@ -164,7 +164,7 @@
     img.onload = function () { b.style.setProperty('--blob', 'url("' + url + '")'); b.classList.add('blob'); };
     img.src = url;
   }
-  /** По кляксе на карточку, на случайной кнопке; у соседних карточек формы разные. */
+  /** По мазку на карточку, на случайной кнопке; у соседних карточек мазки разные. */
   function paintCards(root) {
     Array.prototype.forEach.call(root.querySelectorAll('.card'), function (card, i) {
       var all = card.querySelectorAll('[data-book], [data-buy], .btn:not(.ghost)');
@@ -333,7 +333,7 @@
     $('kinds').innerHTML = donate ? stepper('p', 'np', 'Сколько человек придёт', 'вместе с детьми')
       : [1, 2, 3, 4].filter(function (k) { return s.prices[k]; }).map(function (k) { return stepper(k, 'n' + k, 'Билет ' + forWhom(k), money(s.prices[k]) + ' дин.'); }).join('');
     screen('form');
-    if (tg) tg.MainButton.setParams({ color: RED, text_color: '#ffffff' }); // большая кнопка Телеграма кляксой быть не может — просто красная
+    if (tg) tg.MainButton.setParams({ color: RED, text_color: '#ffffff' }); // большая кнопка Телеграма мазком быть не может — просто красная
     update();
   }
 
