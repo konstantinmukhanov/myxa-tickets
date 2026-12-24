@@ -26,16 +26,16 @@ h3 { margin: 0 0 6px; font-size: 17px; }
 a { color: var(--ink); }
 .sub { color: var(--muted); font-size: 14px; }
 .card { display: grid; gap: 14px; }
-.play { gap: 0; }
-.play > img { display: block; width: calc(100% + 32px); margin: 0 -16px; height: auto; aspect-ratio: 982 / 451; object-fit: cover; }
-.play .in { padding: 14px 0 0; display: grid; gap: 12px; }
+.play { gap: 0; border: 1px solid var(--ink); }
+.play > img { display: block; width: 100%; height: auto; aspect-ratio: 982 / 451; object-fit: cover; }
+.play .in { padding: 14px; display: grid; gap: 12px; }
 .title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .meta { color: var(--muted); font-size: 14px; }
 .about { margin: 0; font-size: 15px; white-space: pre-line; }
 .about.clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .more { border: 0; background: none; padding: 8px 0; min-height: 40px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font: 700 15px/1.2 var(--body); cursor: pointer; }
 .more:focus-visible { outline: 3px solid #6b6b6b; outline-offset: 2px; }
-#shows, #rep { display: grid; gap: 36px; }
+#shows, #rep { display: grid; gap: 20px; }
 #rep { margin-top: 24px; }
 #rep .sub { margin-top: 12px; text-align: right; }
 .slot { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -56,7 +56,7 @@ a { color: var(--ink); }
 .prices b { display: block; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
 .hold { background: var(--ink); color: #fff; padding: 14px 16px; font-size: 15px; line-height: 1.4; }
 .hold b { display: block; text-wrap: balance; font-size: 19px; line-height: 1.2; margin-bottom: 5px; }
-.mine { border: 2px solid var(--ink); padding: 16px; }
+.mine { border: 1px solid var(--ink); padding: 14px; }
 .mine .b { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
 .mine .b:last-child { padding-bottom: 0; }
 .st { font-size: 14px; font-weight: 700; }
@@ -83,4 +83,3 @@ input { width: 100%; font: 16px var(--body); padding: 12px; border-radius: 0; bo
 .qr img { width: min(240px, 100%); height: auto; aspect-ratio: 1; }
 .qr .c { font: 700 18px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; }
 @media (max-width: 350px) { .slot { grid-template-columns: 1fr; } .prices { grid-template-columns: 1fr 1fr; } }
-@media (min-width: 560px) { .play > img { width: 100%; margin: 0; } }
