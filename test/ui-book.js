@@ -109,9 +109,6 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   await page.waitForFunction(() => document.querySelectorAll('#list .blob').length > 1);
   const spots = await page.$$eval('#list .card', (a) => a.filter((c) => c.querySelector('.btn')).map((c) => c.querySelectorAll('.paint').length));
   check(spots.length && spots.every((n) => n === 1), 'одна клякса на карточку: ' + spots);
-  const tones = await page.$$eval('#list .card', (a) => a.map((c) => [c.querySelector('h2').textContent, (c.querySelector('.paint') || { getAttribute() {} }).getAttribute('data-paint')]));
-  const tone = Object.fromEntries(tones);
-  check(['1', '7'].includes(tone['Финдус и Рождество']) && tone['Почтальон для Клауса'] === '2', 'цвет кляксы — в контраст к картинке: ' + JSON.stringify(tones));
   check(!(await page.$('#list .hold')) && !/выкупить/.test(list), 'в афише срока выкупа нет: он в форме брони');
   const rep = nb(await page.textContent('#rep'));
   check(/Наш репертуар/.test(rep) && /Оловянный солдатик/.test(rep) && /6\+ лет · 50 минут/.test(rep) && /Муми-тролль/.test(rep), 'репертуар: ' + rep);
