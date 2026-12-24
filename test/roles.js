@@ -239,6 +239,48 @@ ok('прошедший показ виден неделю, потом досту
   assert.strictEqual(scan(KOSTYA, 'check', 'K-2612-17', 'BBBB3333').title, 'Билет не продан', 'админ видит всё');
 });
 
+ok('выпуск: без макета или цен отказ сразу после выбора показа', () => {
+  at('24.12.2026 12:00');
+  S.sheets['Показы'].rows.length = 1;
+  const row = (o) => { const r = Array(21).fill(''); Object.assign(r, o); S.sheets['Показы'].appendRow(r); };
+  row({ 0: 'A-1001-16', 1: 'Клаус', 2: '10.01.2027', 3: '16:00', 5: 2500 });
+  row({ 0: 'B-1001-18', 1: 'Клаус', 2: '10.01.2027', 3: '18:00', 8: 'https://docs.google.com/presentation/d/' + __makeTemplate(6) + '/edit' });
+  let p = last(btn(KOSTYA, 'n|A-1001-16'), 'editMessageText');
+  assert(p.text.includes('не выпущены: у показа нет макета') && !p.reply_markup, p.text);
+  p = last(btn(KOSTYA, 'n|B-1001-18'), 'editMessageText');
+  assert(p.text.includes('не выпущены: у показа нет цен'), p.text);
+});
+
+ok('чек-лист: полный показ — всё в порядке, остаётся сделанное руками', () => {
+  const tg = 'https://docs.google.com/presentation/d/' + __makeTgTemplate() + '/edit';
+  const paper = 'https://docs.google.com/presentation/d/' + __makeTemplate(6) + '/edit';
+  const row = (o) => { const r = Array(21).fill(''); Object.assign(r, o); S.sheets['Показы'].appendRow(r); };
+  row({ 0: 'F-1601-16', 1: 'Финдус и Рождество', 2: '16.01.2027', 3: '16:00', 4: 26, 5: 2000, 6: 6400, 7: 'Studio MYXA', 8: paper, 9: 5100, 10: 'Максима Горког 53', 11: '4–8 лет', 12: 3600, 13: 'да', 14: tg, 18: 'https://tickets.example/1' });
+  S.sheets['Спектакли'].appendRow(['Финдус и Рождество', 'studio/findus.jpg', 'Описание', '40 минут', '4–8 лет']);
+  const list = last(msg(KOSTYA, '/check')).reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.deepStrictEqual(list, ['chk|A-1001-16', 'chk|B-1001-18', 'chk|F-1601-16', 'chkadd']);
+  const t = last(btn(KOSTYA, 'chk|F-1601-16'), 'editMessageText').text;
+  assert(t.includes('✅ Заполнено всё') && !t.includes('❌') && !t.includes('🟡'), t);
+  assert(t.includes('Бронь закроется') && t.includes('по 6 на листе') && t.includes('show=F-1601-16') && t.includes('Polako'), t);
+  assert(t.length < 4000, 'влезает в сообщение Telegram');
+});
+
+ok('чек-лист: ошибки в строке показа названы по колонкам', () => {
+  const row = (o) => { const r = Array(21).fill(''); Object.assign(r, o); S.sheets['Показы'].appendRow(r); };
+  row({ 0: 'X-1701-16', 1: 'Новый', 2: '17/01/2027', 3: '16:00', 13: 'даа', 18: 'polako.rs/x', 8: 'https://docs.google.com/presentation/d/' + 'Z'.repeat(30) + '/edit' });
+  row({ 0: 'Y-1801-16', 1: 'Новый', 2: '18.01.2027', 3: '16:00', 13: 'да', 17: 'сутки', 15: '01.01.2027', 20: 'Ивану' });
+  row({ 0: 'Y-1801-16', 1: 'Новый', 2: '18.01.2027', 3: '18:00' });
+  row({ 1: 'Без кода', 2: '18.01.2027', 3: '16:00' });
+  let t = tkCheckShowText_(tkShow_('X-1701-16'));
+  ['Дата и время: нужно', 'не понимаю «даа»', 'должна начинаться с https://', 'Макет: не открывается'].forEach((x) => assert(t.includes('❌ ' + x) || t.includes(x), x + ' | ' + t));
+  t = tkCheckShowText_(tkShow_('Y-1801-16'));
+  ['Мест: не указано, забронировать', 'Цены: ни одной', 'нужно число, а стоит «сутки»', 'Продажи закрыты: очистите', 'нет строки «Новый»', 'не нашёл @ник'].forEach((x) => assert(t.includes(x), x + ' | ' + t));
+  t = last(msg(KOSTYA, '/check')).text;
+  assert(/код Y-1801-16 повторяется/.test(t) && /нет кода, бот её не видит/.test(t), t);
+  assert(last(btn(KOSTYA, 'chkadd'), 'editMessageText').text.includes('скопируйте строку'));
+  assert.strictEqual(toast(btn(KSENIA, 'chk')), 'Только для администраторов');
+});
+
 const errs = S.logs.filter((l) => l.startsWith('ERR'));
 console.info('\nРоли: все проверки пройдены: ' + passed + '\nОшибок в журнале скрипта: ' + errs.length);
 errs.forEach((l) => console.info(l.split('\n').slice(0, 3).join('\n')));

@@ -208,6 +208,7 @@ function tkSetup() {
       { command: 'bron', description: 'Брони' },
       { command: 'invite', description: 'Пригласить в команду (админ)' },
       { command: 'team', description: 'Команда (админ)' },
+      { command: 'check', description: 'Проверить или добавить показ (админ)' },
       { command: 'help', description: 'Помощь' },
     ],
   });
@@ -345,6 +346,7 @@ function tkShows_() {
         closedAt: String(r[TK_S.closedAt] || '').trim(), // «Продажи закрыты»: дата, когда админ закрыл продажи и сверил деньги
         closedBy: String(r[TK_S.closedBy] || '').trim(),
         closed: !!String(r[TK_S.closedAt] || '').trim(),
+        raw: { book: String(r[TK_S.book] || '').trim(), link: String(r[TK_S.link] || '').trim(), closeH: String(r[TK_S.closeH] || '').trim() }, // как вписано — для проверки показа
         venue: String(r[TK_S.venue]).trim(),
         addr: String(r[TK_S.addr] || '').trim(),
         age: String(r[TK_S.age] || '').trim(),
@@ -1103,7 +1105,10 @@ function tkHandleUpdate_(update) {
       return tkSend_(chatId, kb ? 'Сканер билетов:' : '⚠️ Страница сканера ещё не подключена (TK_SCANNER_URL).', kb);
     }
     case 'shows':
-      return tkSend_(chatId, tkShowsText_(member));
+      return tkSend_(chatId, tkShowsText_(member), tkIsAdmin_(member) ? { inline_keyboard: [[{ text: '✅ Проверить показ', callback_data: 'chk' }, { text: '➕ Новый показ', callback_data: 'chkadd' }]] } : null);
+    case 'check':
+      if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Проверяют показы администраторы.');
+      return tkSendCheckList_(chatId);
     case 'report':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, tkMyReportText_(member), tkMenuKeyboard_(member));
       return tkSend_(chatId, tkReportText_(), tkReportKeyboard_());
@@ -1166,6 +1171,7 @@ function tkHelpText_(m) {
     '🎫 Брони (/bron) — брони и записи: продано, ждут оплаты, свободно\n' +
     '🚫 Аннулировать (/void) — потерянный билет\n' +
     '➕ Пригласить (/invite) — ссылка сразу с ролью и показами\n' +
+    '✅ Проверить показ (/check, или кнопка в «📋 Показы») — что заполнено и что забыто у нового показа\n' +
     '👥 Команда (/team) — кто на каких показах, поменять доступ, убрать';
 }
 
@@ -1356,6 +1362,143 @@ function tkRemindClose_() {
     });
   });
   props.setProperty('TK_CLOSE_REMINDED', done.slice(-200).join(','));
+}
+
+/** Почему на показ нельзя выпустить бумажные билеты; '' — можно. */
+function tkCannotIssue_(show, preview) {
+  if (!show.tpl) return 'Билеты на ' + tkEsc_(tkShowLabel_(show)) + ' не выпущены: у показа нет макета. Добавьте ссылку на презентацию-макет в колонку «Макет» листа «Показы» и нажмите «🖨 Выпустить» ещё раз.';
+  if (!preview && !Object.keys(TK_TYPES).some(function (k) { return show[TK_TYPES[k].price] > 0; })) {
+    return 'Билеты на ' + tkEsc_(tkShowLabel_(show)) + ' не выпущены: у показа нет цен. Заполните их в листе «Показы» и нажмите «🖨 Выпустить» ещё раз.';
+  }
+  return '';
+}
+
+/* ----- чек-лист показа ----- */
+
+/** Список показов для проверки. mid — переписать это сообщение. */
+function tkSendCheckList_(chatId, mid) {
+  const shows = tkPickShows_();
+  const sh = tkSheet_(TK.SHEET_SHOWS);
+  const n = sh.getLastRow() - 1;
+  const bad = [];
+  if (n > 0) {
+    const seen = {};
+    sh.getRange(2, 1, n, 4).getDisplayValues().forEach(function (r, i) {
+      const code = String(r[0]).trim().toUpperCase();
+      if (!r.some(function (v) { return String(v).trim(); })) return;
+      if (!code || !String(r[1]).trim()) bad.push('строка ' + (i + 2) + ': нет ' + (code ? 'названия' : 'кода') + ', бот её не видит');
+      else if (seen[code]) bad.push('код ' + tkEsc_(code) + ' повторяется в строках ' + seen[code] + ' и ' + (i + 2) + ' — бот возьмёт первую');
+      seen[code] = seen[code] || i + 2;
+    });
+  }
+  const text = '<b>Проверка показа</b>\n' + (shows.length ? 'Какой показ проверить?' : 'Ближайших показов в листе «Показы» нет.') +
+    (bad.length ? '\n\n❌ В листе «Показы»:\n• ' + bad.join('\n• ') : '');
+  const kb = { inline_keyboard: shows.map(function (s) { return [{ text: tkShowLabel_(s), callback_data: 'chk|' + s.code }]; }).concat([[{ text: '➕ Как добавить новый показ', callback_data: 'chkadd' }]]) };
+  return mid ? tkEdit_(chatId, mid, text, kb) : tkSend_(chatId, text, kb);
+}
+
+function tkAddShowText_() {
+  let url = '';
+  try { url = SpreadsheetApp.getActive().getUrl(); } catch (err) {}
+  return '<b>➕ Новый показ</b>\n\n' +
+    '1. ' + (url ? '<a href="' + url + '">Таблица</a>' : 'Таблица') + ' → лист «Показы»: скопируйте строку похожего показа в первую пустую строку внизу.\n' +
+    '2. Поменяйте <b>Код</b> (каждый показ — свой, например <code>F-1601-16</code>: спектакль, дата, час), <b>Дату</b> и <b>Время</b>. Очистите «Продажи закрыты», «Закрыл продажи» и «Собрано донатов».\n' +
+    '3. «Бронь»: <code>да</code> — с выкупом, <code>донат</code>, <code>ссылка</code> — только онлайн; пусто — показа нет в афише.\n' +
+    '4. «Мест» — сколько продаём сами. Если часть зала на Polako, пишите только нашу долю.\n' +
+    '5. Спектакль новый — добавьте строку на лист «Спектакли» и макеты билетов.\n' +
+    '6. Вернитесь сюда: «Проверить показ» — я найду, что забыто, и напомню, что сделать руками.';
+}
+
+/** Проверить показ: что в порядке, что исправить, что сделать руками. */
+function tkCheckShowText_(show) {
+  const okL = [];
+  const bad = [];
+  const warn = [];
+  const kind = show.kind;
+  const start = typeof rbStart_ === 'function' ? rbStart_(show) : null;
+  const own = kind === 'buy' || kind === 'donate';
+
+  if (!/^[A-Za-z0-9-]{1,20}$/.test(show.code)) bad.push('Код: только латинские буквы, цифры и дефис, до 20 знаков — иначе кнопки не сработают');
+  if (!start) bad.push('Дата и время: нужно «26.12.2026» и «15:00», а стоит «' + tkEsc_(show.date) + '» и «' + tkEsc_(show.time) + '»');
+  else if (start.getTime() < (typeof rbNowMs_ === 'function' ? rbNowMs_() : Date.now())) bad.push('Дата: показ уже прошёл');
+  else okL.push(rbWhen_(start));
+
+  if (show.raw.book && !kind) bad.push('Бронь: не понимаю «' + tkEsc_(show.raw.book) + '». Можно «да», «донат», «ссылка» или пусто');
+  else okL.push({ buy: 'Бронь с выкупом', donate: 'Запись за донат', link: 'Только онлайн-продажа', '': 'В афишу не попадёт (колонка «Бронь» пустая)' }[kind]);
+  if (show.closed) bad.push('Продажи закрыты: очистите «Продажи закрыты», если показ новый');
+
+  if (show.cap) okL.push('Мест: ' + show.cap);
+  else if (own) bad.push('Мест: не указано, забронировать будет нельзя');
+  else warn.push('Мест: не указано — бумажных билетов можно продать сколько угодно');
+
+  const prices = Object.keys(TK_TYPES).filter(function (k) { return show[TK_TYPES[k].price] > 0; });
+  const list = prices.map(function (k) { return TK_TYPES[k].label + ' — ' + tkMoney_(show[TK_TYPES[k].price]); }).join(', ');
+  if (prices.length) okL.push('Цены: ' + list);
+  else if (kind === 'buy') bad.push('Цены: ни одной, выбрать билет будет нельзя');
+  else if (kind !== 'donate') warn.push('Цены: пусто — бумажные билеты не выпустить');
+
+  if (own && start && typeof rbBookingClosesAt_ === 'function') {
+    if (show.raw.closeH && show.closeH === null) bad.push('Закрыть бронь за, ч: нужно число, а стоит «' + tkEsc_(show.raw.closeH) + '»');
+    else okL.push((kind === 'donate' ? 'Запись' : 'Бронь') + ' закроется ' + rbWhen_(rbBookingClosesAt_(show, start)));
+  }
+  if (show.link) okL.push('«Купить онлайн»: ' + tkEsc_(show.link));
+  else if (show.raw.link) bad.push('Ссылка на продажу: должна начинаться с https://');
+  else if (kind === 'link') bad.push('Ссылка на продажу: пусто, а показ только онлайн');
+
+  const gaps = [['Площадка', show.venue], ['Адрес', show.addr], ['Возраст', show.age]].filter(function (x) { return !x[1]; }).map(function (x) { return x[0]; });
+  if (gaps.length) warn.push('Не заполнено: ' + gaps.join(', '));
+
+  // макеты: открываем и ищем метку QR
+  const tpl = function (url, mark) {
+    try {
+      const slide = SlidesApp.openById(tkTemplateId_(url)).getSlides()[0];
+      if (mark === 'paper') { const n = tkSlots_(slide).count; return n ? { n: n } : { err: 'в макете нет меток {{QR_1}}, {{QR_2}}…' }; }
+      return tkShapes_(slide).some(function (x) { try { return x.getText().asString().trim() === '{{QR}}'; } catch (e) { return false; } }) ? { n: 1 } : { err: 'в макете нет метки {{QR}}' };
+    } catch (err) { return { err: 'не открывается, проверьте ссылку' }; }
+  };
+  if (show.tpl) {
+    const p = tpl(show.tpl, 'paper');
+    if (p.err) bad.push('Макет: ' + p.err); else okL.push('Макет бумажных билетов, по ' + p.n + ' на листе');
+  } else warn.push('Макет: пусто — бумажные билеты не выпустить');
+  if (own) {
+    if (show.tgTpl) {
+      const t = tpl(show.tgTpl, 'tg');
+      if (t.err) bad.push('Макет Telegram: ' + t.err); else okL.push('Макет билета для Telegram и email');
+    } else warn.push('Макет Telegram: пусто — зритель получит простой QR без оформления');
+  }
+
+  if (kind && typeof rbPlays_ === 'function') {
+    const play = rbPlays_()[show.title];
+    if (!play) warn.push('Лист «Спектакли»: нет строки «' + tkEsc_(show.title) + '» — в афише не будет картинки и описания');
+    else {
+      const no = [['картинки', play.img], ['описания', play.about], ['длительности', play.dur]].filter(function (x) { return !x[1]; }).map(function (x) { return x[0]; });
+      if (no.length) warn.push('Лист «Спектакли»: нет ' + no.join(', ')); else okL.push('Картинка и описание спектакля');
+    }
+  }
+  if (kind === 'buy' && typeof rbBuyout_ === 'function') {
+    const c = rbBuyout_(show);
+    if (show.contact && c.apps) warn.push('Контакт для выкупа: не нашёл @ник или телефон в «' + tkEsc_(show.contact) + '», зрителям дадим контакт ' + tkEsc_(c.name));
+    else okL.push('О выкупе зрители пишут ' + tkEsc_(c.name) + (c.nick ? ' @' + c.nick : '') + (c.phone ? ', ' + tkEsc_(c.phone) : ''));
+  }
+  const team = tkTeam_().filter(function (m) { return m.active && !tkIsAdmin_(m) && tkRoleAt_(m, show); })
+    .map(function (m) { return tkEsc_(m.name) + ' (' + TK.ROLES[tkRoleAt_(m, show)] + ')'; });
+  okL.push('Команда: админы' + (team.length ? ', ' + team.join(', ') : '; других не назначено'));
+
+  const hand = [];
+  if (show.link) hand.push('На площадке онлайн-продажи (Polako): дата, цены, число билетов — их доля зала, наша в «Мест»');
+  if (kind) hand.push('Не заводить этот показ ещё и в Google Форме: места посчитаются дважды');
+  if (show.tpl) hand.push('«🧪 Образец» — посмотреть билет, потом «🖨 Выпустить» и напечатать');
+  if (!team.length) hand.push('Назначить людей на вход: 👥 Команда или ➕ Пригласить');
+  if (own) hand.push('Сделать и отменить одну пробную ' + (kind === 'donate' ? 'запись' : 'бронь'));
+  if (kind && typeof rbSiteUrl_ === 'function') hand.push('Ссылка для рекламы и постов: ' + tkEsc_(rbSiteUrl_('show=' + encodeURIComponent(show.code))));
+
+  const block = function (title, items) { return items.length ? '\n\n' + title + '\n' + items.join('\n') : ''; };
+  return '<b>' + tkEsc_(tkShowLabel_(show)) + '</b> <code>' + tkEsc_(show.code) + '</code>\n' +
+    (bad.length ? '❌ Нужно исправить: ' + bad.length : warn.length ? '🟡 Работать будет, но кое-что пусто' : '✅ Заполнено всё') +
+    block('<b>Исправить</b>', bad.map(function (x) { return '❌ ' + x; })) +
+    block('<b>Проверьте, так ли задумано</b>', warn.map(function (x) { return '🟡 ' + x; })) +
+    block('<b>В порядке</b>', okL.map(function (x) { return '✅ ' + x; })) +
+    block('<b>Руками</b>', hand.map(function (x) { return '▫️ ' + x; }));
 }
 
 function tkAskShow_(chatId, kind, member) {
@@ -1551,6 +1694,17 @@ function tkHandleCallback_(q) {
       if (parts[0] === 'clx' && show.kind === 'donate' && !show.donatedSet) tkAskDonated_(chatId, show);
       return;
     }
+    case 'chk':
+    case 'chkadd': { // чек-лист показа
+      if (!admin) return answer('Только для администраторов');
+      answer();
+      const back = [{ text: '← К списку', callback_data: 'chk' }];
+      if (parts[0] === 'chkadd') return tkEdit_(chatId, mid, tkAddShowText_(), { inline_keyboard: [[{ text: '✅ Проверить показ', callback_data: 'chk' }]] });
+      const show = parts[1] ? tkShow_(parts[1]) : null;
+      if (!show) return tkSendCheckList_(chatId, mid);
+      try { rbCacheClear_(); } catch (err) {} // правки в «Показах» сразу видны в афише
+      return tkEdit_(chatId, mid, tkCheckShowText_(show), { inline_keyboard: [[{ text: '🔄 Проверить снова', callback_data: 'chk|' + show.code }], back] });
+    }
     case 'don': { // записать донаты по закрытому показу
       if (!admin) return answer('Только для администраторов');
       const show = tkShow_(parts[1]);
@@ -1571,12 +1725,17 @@ function tkHandleCallback_(q) {
       if (!show) return answer('Показ не найден');
       if (!tkCan_(member, 'issue', show)) return answer('Это не ваш показ');
       if (parts[0] === 'n' && show.closed) return answer('Продажи на этот показ закрыты');
+      const cannot = tkCannotIssue_(show, parts[0] === 'p');
+      if (cannot) {
+        answer();
+        return tkEdit_(chatId, mid, '⚠️ ' + cannot);
+      }
       answer();
       if (parts[0] === 'p') {
         tkEdit_(chatId, mid, '🧪 Готовлю образец: ' + tkEsc_(tkShowLabel_(show)) + '…');
         return tkEnqueue_({ kind: 'preview', chatId: chatId, show: show.code, type: 'regular', by: member.name });
       }
-      const kinds = Object.keys(TK_TYPES).filter(function (k) { return k === 'regular' || show[TK_TYPES[k].price] > 0; });
+      const kinds = Object.keys(TK_TYPES).filter(function (k) { return show[TK_TYPES[k].price] > 0; });
       return tkEdit_(chatId, mid, '🖨 ' + tkEsc_(tkShowLabel_(show)) + '\nКакие билеты?', {
         inline_keyboard: kinds.map(function (k) {
           return [{ text: TK_TYPES[k].button + ' · ' + tkMoney_(show[TK_TYPES[k].price]) + ' дин.', callback_data: 'nt|' + show.code + '|' + k }];
@@ -1697,7 +1856,8 @@ function tkStartBatch_(chatId, member, showCode, type, count, preview) {
     if (need > left) return tkSend_(chatId, 'На ' + tkEsc_(tkShowLabel_(show)) + ' свободно мест: ' + Math.max(0, left) + ', а вы просите билетов на ' + need + '. Больше может выпустить администратор.');
   }
   if (count > TK.MAX_BATCH) return tkSend_(chatId, 'За один раз — не больше ' + TK.MAX_BATCH + ' билетов.');
-  if (!show.tpl) return tkSend_(chatId, '⚠️ У показа нет макета. Добавьте ссылку на презентацию-макет в колонку «Макет» листа «Показы».');
+  const cannot = tkCannotIssue_(show, preview);
+  if (cannot) return tkSend_(chatId, '⚠️ ' + cannot);
   tkSend_(chatId, '⏳ Готовлю ' + count + ' (' + TK_TYPES[type].label + ') на ' + tkEsc_(tkShowLabel_(show)) + '. Пришлю PDF через минуту-другую.');
   if (!tkIsAdmin_(member)) {
     tkAdmins_().forEach(function (a) { tkSend_(a.id, '🖨 ' + tkEsc_(member.name) + ' выпускает билеты: ' + count + ' · ' + TK_TYPES[type].label + ' · ' + tkEsc_(tkShowLabel_(show))); });
