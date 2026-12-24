@@ -85,7 +85,7 @@
   function fatal(text, again) {
     $('fatal').innerHTML = '<p>' + esc(text) + '</p>' + (again ? '<button class="btn" type="button">Попробовать ещё раз</button>' : '');
     if (again) $('fatal').querySelector('button').onclick = again;
-    paint($('fatal'), 0);
+    if (again) paint($('fatal').querySelector('button'), tint);
     screen('fatal');
   }
   function err(id, text) {
@@ -150,23 +150,34 @@
   }
 
   /* ---------- кнопки-кляксы ---------- */
-  // порядок цветов — как у картинок в app/paint (templates/make_paint.py): соседние кнопки всегда разные
+  // Одна клякса на карточку, на случайной кнопке; остальные кнопки строгие. Выбор держится, пока афиша открыта.
+  // Порядок цветов — как у картинок в app/paint (templates/make_paint.py).
   var PAINT = [['#e3202b', 1], ['#1f55e0', 1], ['#ffc917', 0], ['#d61c86', 1], ['#0e8241', 1], ['#ff7a1a', 0], ['#14bdc4', 0], ['#7434db', 1]];
   var paintDir = (document.querySelector('script[src*="app/app.js"]') || { src: '' }).src.replace(/app\.js.*$/, 'paint/');
-  /** Красит кнопки по очереди, начиная с цвета from. Пока картинка не пришла, кнопка — цветной прямоугольник. */
-  function paint(root, from) {
-    var i = from || 0;
-    Array.prototype.forEach.call(root.querySelectorAll('.btn:not(.ghost)'), function (b) {
-      var wide = b.classList.contains('wide');
-      var n = i++ % (wide ? 4 : PAINT.length);
-      var url = paintDir + (wide ? 'w' : 'b') + n + '.webp';
-      b.classList.remove('blob');
-      b.setAttribute('data-paint', n);
-      b.style.setProperty('--paint', PAINT[n][0]);
-      b.style.color = PAINT[n][1] ? '#fff' : '#111';
-      var img = new Image();
-      img.onload = function () { b.style.setProperty('--blob', 'url("' + url + '")'); b.classList.add('blob'); };
-      img.src = url;
+  var tint = Math.floor(Math.random() * PAINT.length), picks = {};
+  /** Красит одну кнопку. Пока картинка не пришла, кнопка — цветной прямоугольник. */
+  function paint(b, color) {
+    var wide = b.classList.contains('wide');
+    var n = color % (wide ? 4 : PAINT.length);
+    var url = paintDir + (wide ? 'w' : 'b') + n + '.webp';
+    b.classList.add('paint');
+    b.setAttribute('data-paint', n);
+    b.style.setProperty('--paint', PAINT[n][0]);
+    b.style.color = PAINT[n][1] ? '#fff' : '#111';
+    var img = new Image();
+    img.onload = function () { b.style.setProperty('--blob', 'url("' + url + '")'); b.classList.add('blob'); };
+    img.src = url;
+  }
+  /** По кляксе на карточку; у соседних карточек цвета разные. */
+  function paintCards(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.card'), function (card, i) {
+      var all = card.querySelectorAll('[data-book], [data-buy], .btn:not(.ghost)');
+      if (!all.length) return;
+      var id = function (b) { return (b.getAttribute('data-book') || '') + '|' + (b.getAttribute('data-buy') || '') + '|' + b.textContent; };
+      var key = (card.querySelector('h2') || card).textContent;
+      var b = Array.prototype.filter.call(all, function (x) { return id(x) === picks[key]; })[0] || all[Math.floor(Math.random() * all.length)];
+      picks[key] = id(b);
+      paint(b, card.classList.contains('mine') ? tint + PAINT.length - 1 : tint + i - root.querySelectorAll('.mine').length);
     });
   }
 
@@ -219,7 +230,7 @@
       acts = !tg && !state.email && state.bot ? '<a class="btn" data-book="' + esc(s.code) + '" href="' + esc(botUrl(s)) + '">' + verb + '</a>'
         : '<button class="btn" data-book="' + esc(s.code) + '" type="button">' + verb + '</button>';
     }
-    if (s.link) acts += '<a class="btn" data-buy="' + esc(s.code) + '" href="' + esc(s.link) + '" target="_blank" rel="noopener">Купить онлайн</a>';
+    if (s.link) acts += '<a class="btn' + (acts ? ' ghost' : '') + '" data-buy="' + esc(s.code) + '" href="' + esc(s.link) + '" target="_blank" rel="noopener">Купить онлайн</a>';
     return '<div class="slot"><div><div class="when">' + esc(s.day) + ' · ' + esc(s.time) + '</div><div class="free' + (low ? ' low' : '') + '">' + free + '</div></div>' +
       '<div class="acts">' + acts + '</div></div>';
   }
@@ -283,7 +294,7 @@
         var play = state.plays[t];
         return playHtml(t, play, [play.age, play.dur].filter(Boolean).map(esc).join(' · '), '', '');
       }).join('') : '';
-    paint($('list'), 0);
+    paintCards($('list'));
     screen('list');
     clipAbouts();
   }
@@ -326,9 +337,10 @@
     $('kinds').innerHTML = donate ? stepper('p', 'np', 'Сколько человек придёт', 'вместе с детьми')
       : [1, 2, 3, 4].filter(function (k) { return s.prices[k]; }).map(function (k) { return stepper(k, 'n' + k, 'Билет ' + forWhom(k), money(s.prices[k]) + ' дин.'); }).join('');
     screen('form');
-    if (tg) { // большая кнопка Телеграма кляксой быть не может — берёт цвет нажатой
+    if (tg) { // большая кнопка Телеграма кляксой быть не может — берёт цвет кляксы этой карточки
       var from = document.querySelector('[data-book="' + s.code + '"]');
-      var tone = PAINT[(from && from.getAttribute('data-paint')) || 0];
+      var spot = from && from.closest('.card').querySelector('[data-paint]');
+      var tone = PAINT[(spot && spot.getAttribute('data-paint')) || 0];
       tg.MainButton.setParams({ color: tone[0], text_color: tone[1] ? '#ffffff' : '#111111' });
     }
     update();
@@ -508,7 +520,7 @@
       '<div class="err hidden" id="mErr" role="alert"></div><div class="row">' +
       (b.canCancel ? '<button class="btn ghost" id="mCancel" type="button">' + (donate ? 'Не приду' : 'Отменить бронь') + '</button>' : '') +
       '<button class="btn ghost" id="mList" type="button">К афише</button></div>';
-    paint($('myBox'), 4);
+    paintCards($('my'));
     screen('my');
     $('mList').onclick = function () { history.replaceState(null, '', myUrl('').replace(/[?&]my=$/, '')); load(); };
     if (b.canCancel) $('mCancel').onclick = function () {
@@ -558,10 +570,7 @@
     tg.BackButton.onClick(renderList);
   }
 
-  paint($('where'), 1);
-  paint($('form'), 0);
-  paint($('codeBox'), 3);
-  paint($('done'), 4);
+  ['wTg', 'submit', 'cSubmit', 'dMy', 'closeBtn'].forEach(function (id, i) { paint($(id), tint + i); });
 
   var my = q.get('my');
   if (my && !tg) return loadMy(my);
