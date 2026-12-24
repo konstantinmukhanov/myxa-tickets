@@ -70,6 +70,8 @@ input[type=text] { width: 100%; font: 16px -apple-system, BlinkMacSystemFont, "S
 .done .big { font-size: 40px; }
 .msg { text-align: center; color: var(--muted); padding: 30px 10px; }
 .back { background: none; border: 0; color: var(--accent); font: 600 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PT Sans", sans-serif; padding: 4px 0; cursor: pointer; justify-self: start; }
+.hold { background: #ffe3b0; border: 1px solid #dfa03f; border-radius: 10px; padding: 11px 13px; font-size: 15px; line-height: 1.4; color: #3b2a1e; }
+.hold b { display: block; font-size: 17px; line-height: 1.25; margin-bottom: 3px; }
 </style>
 </head>
 <body>
@@ -105,6 +107,7 @@ input[type=text] { width: 100%; font: 16px -apple-system, BlinkMacSystemFont, "S
         <div id="kinds"></div>
       </div>
       <div class="total"><span id="tSeats">0 мест</span><span id="tSum">0 дин.</span></div>
+      <div class="hold"><b>Бронь нужно выкупить в течение суток</b>Наличными и не позже чем за 2 часа до начала, иначе места освободятся. Кому написать, будет в подтверждении брони.</div>
       <div class="note" id="fNote"></div>
       <div class="err hidden" id="fErr"></div>
       <button class="btn wide" id="submit" type="button" disabled>Забронировать</button>
