@@ -55,6 +55,8 @@ a { color: var(--accent); }
 .prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; text-align: center; }
 .prices div { background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 7px 2px; font-size: 13px; color: var(--muted); }
 .prices b { display: block; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+.hold { background: #ffe3b0; border: 1px solid #dfa03f; border-radius: 10px; padding: 11px 13px; font-size: 15px; line-height: 1.4; color: var(--ink); }
+.hold b { display: block; font-size: 17px; line-height: 1.25; margin-bottom: 3px; }
 .mine .b { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
 .mine .b:last-child { padding-bottom: 0; }
 .st { font-size: 14px; font-weight: 700; }
