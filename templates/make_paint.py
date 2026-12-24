@@ -1,4 +1,4 @@
-"""Кляксы-кнопки афиши: python3 make_paint.py <папка>. Форма, объём и блики считаются, у каждой кляксы свои цвет и зерно.
+"""Кляксы-кнопки афиши: python3 make_paint.py <папка>. Форма и объём считаются, краска матовая; у каждой кляксы свои цвет и зерно.
 b0…b7 — обычная кнопка (134×44 и поля 20/15), w0…w3 — широкая (358×52, поля те же)."""
 import sys, numpy as np, cv2
 OUT = sys.argv[1]; S = 6; FIN = 3; MX, MY = 20, 15
@@ -57,16 +57,16 @@ def blob(seed, bw, bh, color):
     h += (noise(rng, H * S, W * S, 13 * S) * .32 + noise(rng, H * S, W * S, 24 * S) * .5) * t
     gx, gy = cv2.Sobel(h, cv2.CV_32F, 1, 0, ksize=3) * S / 8, cv2.Sobel(h, cv2.CV_32F, 0, 1, ksize=3) * S / 8
     nz = 1 / np.sqrt(gx * gx + gy * gy + 1); nx, ny = -gx * nz, -gy * nz
-    rx, ry, rz = 2 * nz * nx, 2 * nz * ny, 2 * nz * nz - 1                               # отражение взгляда
     ss = lambda a, b, v: np.clip((v - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((v - a) / (b - a), 0, 1))
-    u, v = rx * .8 - ry * .6, -(rx * .6 + ry * .8)
-    win = ss(.52, .66, -ry * .85 - rx * .5) * (1 - ss(.9, .98, -ry * .85 - rx * .5)) * (1 - ss(.35, .5, np.abs(rx * .85 - ry * .5))) # окно сверху слева
-    low = ss(.55, .95, ry * .9 + rx * .3) * .20                                         # слабый отсвет снизу
+    hl = np.array([-.30, -.52, .80]); hl /= np.linalg.norm(hl)                          # матовая краска: блик широкий и слабый
+    soft = np.clip(nx * hl[0] + ny * hl[1] + nz * hl[2], 0, 1); flat = hl[2]
+    sheen = np.clip(soft ** 14 - flat ** 14, 0, 1) * .24
     dif = np.clip(nx * -.42 + ny * -.62 + nz * .66, 0, 1)
     c = np.array([int(color[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255; lin = c ** 2.2
     shade = .50 + .76 * dif; edge = 1 - ss(0, 2.2, dist)
     rgb = lin[None, None] * shade[..., None]
-    rgb = rgb * (1 - .30 * edge[..., None]) ; rgb = rgb + low[..., None] * (.4 + .6 * lin); rgb = rgb * (1 - win[..., None] * .93) + win[..., None] * .93
+    rgb = rgb * (1 - .22 * edge[..., None]); rgb = rgb * (1 - sheen[..., None]) + sheen[..., None] * (.35 + .65 * lin ** .5)
+    rgb = rgb * (1 + noise(rng, H * S, W * S, 1.6 * S)[..., None] * .022)                # зерно пигмента
     sh = cv2.GaussianBlur(np.roll(m, (int(1.3 * S), int(.7 * S)), (0, 1)), (0, 0), 1.1 * S) * .30  # тень на бумаге
     a = m + sh * (1 - m); out = np.clip(rgb, 0, 1) ** (1 / 2.2) * m[..., None] / np.maximum(a, 1e-4)[..., None]
     im = np.dstack([out[..., ::-1] * a[..., None], a]); im = cv2.resize(im, (W * FIN, H * FIN), interpolation=cv2.INTER_AREA)

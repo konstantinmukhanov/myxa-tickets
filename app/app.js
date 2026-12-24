@@ -153,13 +153,14 @@
   // Одна клякса на карточку, на случайной кнопке; остальные кнопки строгие. Выбор держится, пока афиша открыта.
   // Порядок цветов — как у картинок в app/paint (templates/make_paint.py).
   var PAINT = [['#e3202b', 1], ['#1f55e0', 1], ['#ffc917', 0], ['#d61c86', 1], ['#0e8241', 1], ['#ff7a1a', 0], ['#14bdc4', 0], ['#7434db', 1]];
-  var paintDir = (document.querySelector('script[src*="app/app.js"]') || { src: '' }).src.replace(/app\.js.*$/, 'paint/');
+  var paintSrc = (document.querySelector('script[src*="app/app.js"]') || { src: '' }).src;
+  var paintDir = paintSrc.replace(/app\.js.*$/, 'paint/'), paintV = (paintSrc.match(/\?.*$/) || [''])[0];
   var tint = Math.floor(Math.random() * PAINT.length), picks = {};
   /** Красит одну кнопку. Пока картинка не пришла, кнопка — цветной прямоугольник. */
   function paint(b, color) {
     var wide = b.classList.contains('wide');
     var n = color % (wide ? 4 : PAINT.length);
-    var url = paintDir + (wide ? 'w' : 'b') + n + '.webp';
+    var url = paintDir + (wide ? 'w' : 'b') + n + '.webp' + paintV;
     b.classList.add('paint');
     b.setAttribute('data-paint', n);
     b.style.setProperty('--paint', PAINT[n][0]);
@@ -168,17 +169,67 @@
     img.onload = function () { b.style.setProperty('--blob', 'url("' + url + '")'); b.classList.add('blob'); };
     img.src = url;
   }
-  /** По кляксе на карточку; у соседних карточек цвета разные. */
+  /** Оттенок цвета в градусах (OKLab) и его насыщенность: [r, g, b] 0…255 — одна точка или среднее по картинке. */
+  function oklab(r, g, b) {
+    var c = [r, g, b].map(function (x) { x /= 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    var l = Math.cbrt(0.4122 * c[0] + 0.5363 * c[1] + 0.0514 * c[2]), m = Math.cbrt(0.2119 * c[0] + 0.6807 * c[1] + 0.1074 * c[2]), k = Math.cbrt(0.0883 * c[0] + 0.2817 * c[1] + 0.63 * c[2]);
+    return [1.978 * l - 2.4286 * m + 0.4506 * k, 0.0259 * l + 0.7828 * m - 0.8087 * k];
+  }
+  function hueOf(ab) { return (Math.atan2(ab[1], ab[0]) * 180 / Math.PI + 360) % 360; }
+  var paintHues = PAINT.map(function (p) { return hueOf(oklab(parseInt(p[0].slice(1, 3), 16), parseInt(p[0].slice(3, 5), 16), parseInt(p[0].slice(5, 7), 16))); });
+
+  // Тон картинок с Диска посчитан заранее (id файла → оттенок); у новых картинок страница считает его сама.
+  var TONES = {
+    '1OXfiEUgADYKzqC2ETbPp6AnREicoyCGr': 67, '1rJHQOzfqt0xFqa13_y1_6TvO8YorWU-P': 69, '1Wy0-ZE2LgPIisiIkcy03Fb2I8739zY4s': 84,
+    '1Os7ToZbxypuI07YRO33sazSRy27UMFsW': 22, '1NCet1p0FGRbAZyU373-qgf7NhjS5JrHW': 238, '13_05iqwjCU3lE_J1DSFKodtyIeRsUXWg': 9,
+    '1_tfXkRzUypHxQ90jOQPsu0mcQ339nL2x': 71, '1riYnrV3C8ArqxDjZGqVN7WrYq8bKVRHK': 85
+  };
+  /** Оттенок картинки → done(градусы или null, если картинка серая или прочитать её нельзя). */
+  function toneOf(src, done) {
+    if (!src) return done(null);
+    if (src in TONES) return done(TONES[src]);
+    var drive = src.match(/drive\.google\.com\/thumbnail\?id=([\w-]+)/);
+    if (drive && drive[1] in TONES) return done(TONES[drive[1]]);
+    var img = new Image(), over = false;
+    var end = function (tone) { if (over) return; over = true; TONES[src] = tone; done(tone); };
+    img.crossOrigin = 'anonymous';
+    img.onerror = function () { end(null); };
+    img.onload = function () {
+      try {
+        var c = document.createElement('canvas'); c.width = 48; c.height = 22;
+        var x = c.getContext('2d'); x.drawImage(img, 0, 0, 48, 22);
+        var d = x.getImageData(0, 0, 48, 22).data, a = 0, b = 0;
+        for (var i = 0; i < d.length; i += 4) { var q = oklab(d[i], d[i + 1], d[i + 2]); a += q[0]; b += q[1]; }
+        end(Math.sqrt(a * a + b * b) / (d.length / 4) < 0.0003 ? null : hueOf([a, b]));
+      } catch (e) { end(null); }
+    };
+    setTimeout(function () { end(null); }, 4000);
+    img.src = drive ? 'https://lh3.googleusercontent.com/d/' + drive[1] + '=w96' : src;
+  }
+  /** Краска, самая далёкая от тона картинки; цвет taken (у карточки выше) не повторяется. */
+  function contrast(tone, taken) {
+    var far = function (n) { var d = Math.abs(paintHues[n] - tone) % 360; return d > 180 ? 360 - d : d; };
+    return PAINT.map(function (p, n) { return n; }).filter(function (n) { return n !== taken; }).sort(function (a, b) { return far(b) - far(a); })[0];
+  }
+
+  /** По кляксе на карточку: кнопка случайная, цвет — в контраст к тону картинки. */
   function paintCards(root) {
-    Array.prototype.forEach.call(root.querySelectorAll('.card'), function (card, i) {
-      var all = card.querySelectorAll('[data-book], [data-buy], .btn:not(.ghost)');
-      if (!all.length) return;
+    var cards = Array.prototype.filter.call(root.querySelectorAll('.card'), function (c) { return c.querySelector('[data-book], [data-buy], .btn:not(.ghost)'); });
+    (function next(i, taken) {
+      var card = cards[i];
+      if (!card) return;
+      var all = card.querySelectorAll('[data-book], [data-buy], .btn:not(.ghost)'), pic = card.querySelector('img');
       var id = function (b) { return (b.getAttribute('data-book') || '') + '|' + (b.getAttribute('data-buy') || '') + '|' + b.textContent; };
       var key = (card.querySelector('h2') || card).textContent;
       var b = Array.prototype.filter.call(all, function (x) { return id(x) === picks[key]; })[0] || all[Math.floor(Math.random() * all.length)];
       picks[key] = id(b);
-      paint(b, card.classList.contains('mine') ? tint + PAINT.length - 1 : tint + i - root.querySelectorAll('.mine').length);
-    });
+      toneOf(pic && pic.getAttribute('src'), function (tone) {
+        var n = tone === null ? (tint + i) % PAINT.length : contrast(tone, taken);
+        if (n === taken) n = (n + 1) % PAINT.length;
+        paint(b, n);
+        next(i + 1, card.classList.contains('mine') ? taken : n);
+      });
+    })(0, -1);
   }
 
   /* ---------- афиша ---------- */
