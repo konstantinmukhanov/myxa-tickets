@@ -26,7 +26,7 @@
     '<div id="loading" class="msg">Загружаю афишу…</div>' +
     '<div id="fatal" class="msg hidden"></div>' +
     '<section id="list" class="wrap hidden" style="padding:0"><div id="mine" class="card mine hidden"><h2>Мои билеты</h2><div id="mineList"></div></div>' +
-      '<div id="shows"></div><div id="rules" class="note"></div></section>' +
+      '<div id="shows"></div><div id="rules" class="note"></div><div id="rep"></div></section>' +
     '<section id="where" class="hidden"><div class="card">' +
       '<button class="back" data-go="list" type="button">← Афиша</button>' +
       '<div><b id="wTitle"></b><div class="sub" id="wWhen"></div></div><h3 style="margin:0">Куда прислать билет?</h3>' +
@@ -202,6 +202,14 @@
       '<div class="acts">' + acts + '</div></div>';
   }
 
+  /** Карточка спектакля: в афише — с ценами и показами, в репертуаре — только о спектакле. */
+  function playHtml(title, play, meta, place, more) {
+    return '<article class="card play">' + (play.img ? '<img src="' + esc(play.img) + '" alt="" width="982" height="451" loading="lazy">' : '') + '<div class="in">' +
+      '<div><div class="title-row"><h2>' + esc(title) + '</h2>' + (meta ? '<span class="meta">' + meta + '</span>' : '') + '</div>' +
+      (place ? '<div class="meta">' + esc(place) + '</div>' : '') + '</div>' +
+      (play.about ? '<p class="about">' + esc(play.about) + '</p>' : '') + more + '</div></article>';
+  }
+
   function renderList() {
     $('mine').classList.toggle('hidden', !state.mine.length);
     $('mineList').innerHTML = state.mine.map(mineHtml).join('');
@@ -225,13 +233,17 @@
       var money4 = kind === 'donate' ? '<div class="meta"><b style="color:var(--ink)">Вход за донат</b> — сумму выбираете сами</div>'
         : kind === 'buy' ? '<div class="prices" aria-label="Цена билета в динарах">' + [1, 2, 3, 4].filter(function (n) { return s.prices[n]; }).map(function (n) {
           return '<div><b>' + money(s.prices[n]) + '</b>' + (n === 1 ? 'на 1, дин.' : 'на ' + n) + '</div>'; }).join('') + '</div>' : '';
-      return '<article class="card play">' + (play.img ? '<img src="' + esc(play.img) + '" alt="" width="982" height="451">' : '') + '<div class="in">' +
-        '<div><div class="title-row"><h2>' + esc(s.title) + '</h2>' + (meta ? '<span class="meta">' + meta + '</span>' : '') + '</div>' +
-        (place ? '<div class="meta">' + esc(place) + '</div>' : '') + '</div>' +
-        (play.about ? '<p class="about">' + esc(play.about) + '</p>' : '') + money4 +
-        '<div>' + list.map(slotHtml).join('') + '</div></div></article>';
+      return playHtml(s.title, play, meta, place, money4 + '<div>' + list.map(slotHtml).join('') + '</div>');
     }).join('') || '<div class="msg">Ближайших спектаклей пока нет.</div>';
     $('rules').innerHTML = kinds.buy ? 'Бронь держим сутки, но не позже чем до 2 часов перед началом. За это время билеты нужно выкупить наличными: кому написать, будет в подтверждении брони.' : '';
+    // репертуар: спектакли из листа «Спектакли», на которые сейчас нет показов
+    var rest = Object.keys(state.plays).filter(function (t) { return !state.shows.some(function (s) { return s.title === t; }); });
+    $('rep').classList.toggle('hidden', !rest.length);
+    $('rep').innerHTML = rest.length ? '<div><h2>Наш репертуар</h2><div class="sub">Новые показы этих спектаклей пока не объявлены</div></div>' +
+      rest.map(function (t) {
+        var play = state.plays[t];
+        return playHtml(t, play, [play.age, play.dur].filter(Boolean).map(esc).join(' · '), '', '');
+      }).join('') : '';
     screen('list');
   }
 
