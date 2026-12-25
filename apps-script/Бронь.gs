@@ -1200,22 +1200,37 @@ function rbMyUrl_(b) {
   return rbSiteUrl_('my=' + b.key);
 }
 
-/** Письмо целиком. Стили — прямо в тегах: почтовые программы не читают таблицы стилей. */
+/** Кнопки-мазки для писем: картинки app/mail/*.png (templates/make_mail_buttons.js) и их размер в письме. */
+const RB_MAIL_BTN = { my: ['Моя бронь', 138, 51], going: ['Мой билет · отменить', 235, 51], afisha: ['Открыть афишу', 177, 51] };
+
+/** Письмо целиком, в виде афиши: белый фон, чёрная полоса, главная кнопка — мазок краски.
+ *  Стили — прямо в тегах: почтовые программы не читают таблицы стилей. */
 function rbLetter_(b, kind, html, show) {
-  const btn = function (text, url, solid) {
-    return '<a href="' + url + '" style="display:inline-block;margin:0 8px 8px 0;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;' +
-      (solid ? 'background:#9c6b30;color:#ffffff;border:1px solid #9c6b30' : 'background:#ffffff;color:#9c6b30;border:1px solid #9c6b30') + '">' + text + '</a>';
+  const brush = function (name, url) {
+    const t = RB_MAIL_BTN[name];
+    // скрытая надпись — для текстовой версии письма, alt — если картинки в почте выключены
+    return '<a href="' + url + '" style="display:inline-block;margin:0 14px 10px 0;color:#d3131b;font-weight:bold;font-size:18px;vertical-align:middle">' +
+      '<span style="display:none;font-size:0;line-height:0;mso-hide:all">' + t[0] + '</span>' +
+      '<img src="' + rbBase_() + 'app/mail/' + name + '.png" alt="' + t[0] + '" width="' + t[1] + '" height="' + t[2] + '" border="0" style="display:block;border:0"></a>';
+  };
+  const strict = function (text, url) {
+    return '<a href="' + url + '" style="display:inline-block;margin:0 0 10px;padding:12px 14px;background:#111111;color:#ffffff;font-weight:bold;line-height:1.2;text-decoration:none;vertical-align:middle">' + text + '</a>';
   };
   let buttons = '';
-  if (b && b.key && kind !== 'cancelled' && kind !== 'expired') buttons += btn(b.kind === 'donate' ? 'Мой билет · отменить' : 'Моя бронь', rbMyUrl_(b), true);
-  if (kind === 'tickets' || kind === 'day') buttons += btn('Открыть на карте', rbMapUrl_(show), false);
-  if (kind === 'expired' || kind === 'cancelled') buttons += btn('Открыть афишу', rbSiteUrl_(''), true);
-  return '<div style="background:#fbf3e8;padding:20px 12px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#3b2a1e">' +
-    '<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #eadccb;border-radius:14px;padding:22px 20px">' +
-    '<div style="font-size:12px;letter-spacing:2px;font-weight:bold;color:#7a6a5c;margin-bottom:12px">STUDIO MYXA</div>' +
+  if (b && b.key && kind !== 'cancelled' && kind !== 'expired') buttons += brush(b.kind === 'donate' ? 'going' : 'my', rbMyUrl_(b));
+  if (kind === 'tickets' || kind === 'day') buttons += strict('Открыть на карте', rbMapUrl_(show));
+  if (kind === 'expired' || kind === 'cancelled') buttons += brush('afisha', rbSiteUrl_(''));
+  const head = { code: 'Код', booked: 'Бронь', deadline: 'Бронь', expired: 'Бронь снята', cancelled: 'Отмена', day: 'Скоро' }[kind] || (b && b.kind === 'donate' ? 'Билет' : 'Билеты');
+  const font = "font-family:'PT Sans',Arial,Helvetica,sans-serif;";
+  return '<div style="background:#ffffff;padding:12px 8px;' + font + 'font-size:16px;line-height:1.5;color:#111111">' +
+    '<div style="max-width:520px;margin:0 auto;border:1px solid #111111;background:#ffffff">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#111111" style="background:#111111;border-collapse:collapse"><tr>' +
+    '<td style="padding:12px 0 12px 16px;' + font + 'font-size:12px;letter-spacing:1.5px;font-weight:bold;color:#ffffff;white-space:nowrap">STUDIO MYXA </td>' +
+    '<td align="right" style="padding:12px 16px 12px 8px;' + font + 'font-size:28px;line-height:1;font-weight:bold;color:#ffffff;text-transform:uppercase"><div>' + head + '</div></td></tr></table>' +
+    '<div style="padding:18px 16px 10px">' +
     '<div>' + html.replace(/\n/g, '<br>') + '</div>' +
-    (buttons ? '<div style="margin-top:18px">' + buttons + '</div>' : '') +
-    '</div></div>';
+    (buttons ? '<div style="margin-top:20px">' + buttons + '</div>' : '') +
+    '</div></div></div>';
 }
 
 /** «  Anna@Mail.RU » → «anna@mail.ru»; '' — не похоже на адрес. */
@@ -1270,10 +1285,10 @@ function rbMailCode_(req) {
   const code = ('00000' + (parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16) % 1000000)).slice(-6);
   cache.put(rbCodeKey_(email), JSON.stringify({ code: code, tries: 0, till: rbNowMs_() + RB.CODE_MINUTES * 60e3 }), RB.CODE_MINUTES * 60);
   const sent = rbMail_(email, code + ' — код для ' + (open.show.kind === 'donate' ? 'записи' : 'брони') + ', Studio MYXA', rbLetter_(null, 'code',
-    'Здравствуйте, ' + tkEsc_(rbClean_(req.name, 60)) + '!\n\nВаш код: <b style="font-size:26px;letter-spacing:4px">' + code + '</b>\n\n' +
+    'Здравствуйте, ' + tkEsc_(rbClean_(req.name, 60)) + '!\n\nВаш код: <b style="font-size:32px;line-height:1.3;letter-spacing:5px">' + code + '</b>\n\n' +
     'Введите его на странице афиши, чтобы завершить ' + (open.show.kind === 'donate' ? 'запись' : 'бронь') + ' на «' + tkEsc_(open.show.title) + '» ' + rbWhen_(open.start) + '. ' +
     'Код действует ' + RB.CODE_MINUTES + ' минут, места пока не заняты.\n\n' +
-    '<span style="color:#7a6a5c;font-size:14px">Если вы ничего не бронировали, просто удалите это письмо.</span>'));
+    '<span style="color:#595959;font-size:14px">Если вы ничего не бронировали, просто удалите это письмо.</span>'));
   if (!sent.ok) return { ok: false, error: 'mail', message: 'Письмо не отправилось. Проверьте адрес или забронируйте через Telegram.' };
   return { ok: true, email: email, minutes: RB.CODE_MINUTES };
 }

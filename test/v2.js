@@ -294,6 +294,8 @@ ok('email: код → бронь с выкупом → письмо с теле�
   assert.deepStrictEqual([b[5], b[11], b[12], b[22], b[23], b[24], b[25]], ['', 3600, 'ждёт оплаты', 'выкуп', 'email', 'maria@example.com', 'тел. +381 11 222 333']);
   const m = S.mails[1];
   assert(m.subject.startsWith('Бронь принята: «Финдус и Рождество»'), m.subject);
+  assert(m.htmlBody.includes('/app/mail/my.png') && /\nМоя бронь: https:/.test(m.body) && /^STUDIO MYXA Бронь\n/.test(m.body), m.body);
+  Object.values(Object.fromEntries([...m.htmlBody.matchAll(/app\/mail\/(\w+\.png)/g)].map((x) => [x[1], x[1]]))).forEach((f) => assert(require('fs').existsSync(require('path').join(__dirname, '../app/mail', f)), f));
   assert(m.htmlBody.includes('+381 00 000 000') && m.htmlBody.includes('Viber') && m.htmlBody.includes('afisha/?my=' + key));
   assert(!/Telegram|чат/.test(m.body), m.body);
   assert(m.body.includes('afisha/?my=' + key));
