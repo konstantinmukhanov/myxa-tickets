@@ -263,6 +263,7 @@ ok('Ксения не может выкупать, Настя — да: биле
   assert(texts.includes(codes[1].slice(0, 4) + '-' + codes[1].slice(4)));
   assert(copy.pres.slides.every((sl) => sl.shapes.some((s) => s.replacedWith && s.replacedWith.url.includes('MYXA-'))));
   assert(lastTo(TK_TOKEN, 'sendMessage', 112).payload.text.startsWith('🎟 Билеты отправлены: Анна'));
+  assert.deepStrictEqual(since(n, TK_TOKEN, 'sendMessage').filter((c) => c.payload.text.startsWith('🎟 Билеты отправлены')).map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'обоим, кто ведёт брони, каждому один раз; Ксении — нет');
   // билет проходит на входе обычным сканером
   const r = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'check', show: 'F-2812-16', code: 'MYXA-' + codes[1] }) } }).content).result;
   assert.strictEqual(r.title, 'Проходите · семейный, 3 чел.');
@@ -304,6 +305,8 @@ ok('если картинка не собралась никак — прост�
   assert.strictEqual(photo.length, 1);
   assert.strictEqual(photo[0].payload.photo.kind, 'png');
   assert(lastTo(TK_TOKEN, 'sendMessage', 111).payload.text.includes('Картинка билета не собралась'));
+  const other = lastTo(TK_TOKEN, 'sendMessage', 112).payload.text;
+  assert(other.startsWith('🎟 Билеты отправлены') && !other.includes('не собралась'), 'предупреждение — только тому, кто нажал');
 });
 
 ok('подарок: с подтверждением, билет приходит, место занято, денег нет', () => {

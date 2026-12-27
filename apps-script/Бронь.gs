@@ -931,8 +931,13 @@ function rbSendTickets_(job) {
     tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(b.name) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
   } else {
-    tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
+    const sent = '🎟 Билеты отправлены: ' + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.';
+    tkSend_(job.chatId, sent +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
+    // о выкупе и подарке узнают все, кто ведёт брони; предупреждение о картинке — только тому, кто нажал кнопку
+    rbAdmins_().forEach(function (m) {
+      if (String(m.id) !== String(job.chatId)) tkSend_(m.id, sent);
+    });
   }
   const fresh = rbBooking_(b.id) || b; // пока отправляли, бронь могли отметить подарком
   rbUpdateTeam_(fresh, show, start, (fresh.gift ? '🎁 Подарено — ' : '✅ Выкуплено — ') + b.closedBy + ' · билеты отправлены');
