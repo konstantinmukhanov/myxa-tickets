@@ -757,7 +757,7 @@ function rbTeamText_(b, show, start) {
   let who = tkEsc_(b.name);
   if (b.channel === 'email') who += ' · ✉️ ' + (b.email ? tkEsc_(b.email) : 'email') + (b.contact ? ' · ' + tkEsc_(b.contact) : '');
   else who += b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram' + (donate ? '' : ' — написать ему нельзя, ждём, что напишет сам') + '</i>';
-  return '<b>' + (donate ? '💛 Запись за донат' : '🎫 Бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + '</b>\n' + who + '\n' +
+  return '<b>' + (donate ? '💛 Запись за донат' : '🎫 Бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + '</b>\n' + who + '\n\n' +
     rbList_(b) + ' — ' + rbSeatsWord_(b.seats) + (donate ? '' : ', <b>' + rbMoney_(b) + '</b>') + '\n' +
     (donate ? '' : 'Выкупить до ' + rbWhen_(b.deadline) + ' · ') + '<code>' + b.id + '</code>';
 }
@@ -787,7 +787,7 @@ function rbActionRows_(b) {
 
 function rbNotifyTeamNew_(b, show, start) {
   const free = rbFree_(show, rbHeld_(rbBookings_()));
-  const text = rbTeamText_(b, show, start) + '\nСвободно ещё: ' + free + ' из ' + show.cap;
+  const text = rbTeamText_(b, show, start) + '\n\nСвободно ещё: ' + free + ' из ' + show.cap;
   const actions = rbActionRows_(b);
   const kb = { inline_keyboard: actions.concat(rbContactRows_(b)) };
   const msgs = [];
