@@ -820,7 +820,7 @@ function rbSendTeam_(code, html) {
 
 /**
  * Кнопки под бронью в служебном боте. parts: ['rb', действие, ID].
- * ok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки.
+ * ok → okok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки.
  */
 function rbStaffCallback_(q, member, parts, answer) {
   const act = parts[1];
@@ -837,6 +837,20 @@ function rbStaffCallback_(q, member, parts, answer) {
     return tkTg_('editMessageReplyMarkup', {
       chat_id: chatId, message_id: mid,
       reply_markup: { inline_keyboard: [[{ text: b.kind === 'donate' ? 'Да, отменить запись' : 'Да, отменить бронь', callback_data: 'rb|xx|' + id }, { text: '← Назад', callback_data: 'rb|back|' + id }]] },
+    });
+  }
+  if (act === 'ok') { // подтверждение выкупа: билеты сразу уходят зрителю, случайное нажатие не вернуть
+    const b = rbBooking_(id);
+    if (!b) return answer('Бронь не найдена');
+    if (b.status === RB.STATUS.PAID) return answer((b.gift ? 'Уже подарена (' : 'Уже выкуплена (') + b.closedBy + ')');
+    if (b.status === RB.STATUS.GOING) return answer('Это запись за донат — билет уже отправлен');
+    if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже ' + (b.status === RB.STATUS.EXPIRED ? 'снята по сроку — продайте бумажный билет' : b.status));
+    const s = tkShow_(b.show);
+    if (s && s.closed) return answer('Продажи на этот показ закрыты');
+    answer();
+    return tkTg_('editMessageReplyMarkup', {
+      chat_id: chatId, message_id: mid,
+      reply_markup: { inline_keyboard: [[{ text: 'Да, деньги получены: ' + tkMoney_(b.sum) + ' дин.', callback_data: 'rb|okok|' + id }], [{ text: '← Назад', callback_data: 'rb|back|' + id }]] },
     });
   }
   if (act === 'g' || act === 'p') { // подтверждение подарка
@@ -860,7 +874,7 @@ function rbStaffCallback_(q, member, parts, answer) {
     });
   }
   if (act === 'pp') return rbMarkGift_(id, member, answer);
-  if (act !== 'ok' && act !== 'gg' && act !== 'xx') return answer();
+  if (act !== 'okok' && act !== 'gg' && act !== 'xx') return answer();
   const gift = act === 'gg';
 
   const lock = tkLock_();

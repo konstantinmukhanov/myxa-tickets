@@ -209,7 +209,21 @@ ok('Ксения не может выкупать, Настя — да: биле
   botBtn(KSENIA, 'rb|ok|' + annaId);
   assert.strictEqual(answerText(), 'Это не ваш показ');
   const n = mark();
-  botBtn(NASTYA, 'rb|ok|' + annaId);
+  // первое нажатие только переспрашивает: статус и билеты прежние
+  botBtn(NASTYA, 'rb|ok|' + annaId, 503);
+  const ask = since(n, TK_TOKEN, 'editMessageReplyMarkup').pop().payload;
+  assert.strictEqual(ask.message_id, 503);
+  assert.deepStrictEqual(ask.reply_markup.inline_keyboard.map((r) => [r[0].text.replace(/\s/g, ' '), r[0].callback_data]), [['Да, деньги получены: 7 100 дин.', 'rb|okok|' + annaId], ['← Назад', 'rb|back|' + annaId]]);
+  assert.strictEqual(booking(annaId)[12], 'ждёт оплаты');
+  assert.strictEqual(rows('Билеты').filter((t) => t[5] === annaId).length, 0);
+  assert.strictEqual(since(n, TK_TOKEN, 'editMessageText').length, 0);
+  // «Назад» возвращает прежние кнопки
+  botBtn(NASTYA, 'rb|back|' + annaId, 503);
+  assert.strictEqual(tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard[0][0].callback_data, 'rb|ok|' + annaId);
+  assert.strictEqual(booking(annaId)[12], 'ждёт оплаты');
+  botBtn(KSENIA, 'rb|okok|' + annaId);
+  assert.strictEqual(booking(annaId)[12], 'ждёт оплаты', 'без прав не помогает и подтверждение');
+  botBtn(NASTYA, 'rb|okok|' + annaId);
   assert.strictEqual(answerText(), 'Выкуплено, отправляю билеты');
   const row = booking(annaId);
   assert.deepStrictEqual([row[12], row[16]], ['выкуплена', 'Настя']);
@@ -227,6 +241,8 @@ ok('Ксения не может выкупать, Настя — да: биле
   assert.deepStrictEqual(edits[0].payload.reply_markup.inline_keyboard.map((r) => r[0].text), ['🎁 Это был подарок', 'Написать зрителю'], 'остаётся только «подарок»');
   // повторное нажатие
   botBtn(KOSTYA, 'rb|ok|' + annaId);
+  assert(answerText().startsWith('Уже выкуплена'));
+  botBtn(KOSTYA, 'rb|okok|' + annaId);
   assert(answerText().startsWith('Уже выкуплена'));
   assert.strictEqual(rows('Билеты').filter((t) => t[5] === annaId).length, 2);
   // задание: сообщение и две картинки
@@ -266,7 +282,7 @@ ok('мои брони: выкупленная и ждущая видны, вык
 ok('Slides API закрыт (403) — картинка берётся экспортом презентации', () => {
   const gid = rows('Брони').find((x) => x[3] === 'Гость 3')[0];
   S.failThumbs = true;
-  botBtn(KOSTYA, 'rb|ok|' + gid);
+  botBtn(KOSTYA, 'rb|okok|' + gid);
   const n = mark();
   tkRunJobs();
   S.failThumbs = false;
@@ -281,7 +297,7 @@ ok('если картинка не собралась никак — прост�
   const gid = rows('Брони').find((x) => x[3] === 'Гость 0')[0];
   S.failThumbs = true;
   S.failExport = true;
-  botBtn(KOSTYA, 'rb|ok|' + gid);
+  botBtn(KOSTYA, 'rb|okok|' + gid);
   const n = mark();
   tkRunJobs();
   S.failThumbs = false;
@@ -335,7 +351,7 @@ ok('«Это был подарок»: выкупленная бронь стан
   const before = tkStats_('F-3012-16').cash;
   botBtn(NASTYA, 'rb|p|' + b.id);
   assert.strictEqual(answerText(), 'Бронь не выкуплена: ждёт оплаты');
-  botBtn(NASTYA, 'rb|ok|' + b.id);
+  botBtn(NASTYA, 'rb|okok|' + b.id);
   tkRunJobs();
   assert.strictEqual(tkStats_('F-3012-16').cash - before, 5600);
   const last = tg(TK_TOKEN, 'editMessageText').pop().payload;
@@ -457,7 +473,7 @@ ok('напоминание ровно за сутки до начала: «за�
 ok('выкуп меньше чем за сутки до начала: правила сразу в сообщении, отдельного напоминания нет', () => {
   const oid = rows('Брони').filter((x) => x[3] === 'Ольга').pop()[0];
   at('27.12.2026 21:00');
-  botBtn(KOSTYA, 'rb|ok|' + oid);
+  botBtn(KOSTYA, 'rb|okok|' + oid);
   const n = mark();
   tkRunJobs();
   const paid = since(n, RB_TOKEN, 'sendMessage').find((c) => String(c.payload.chat_id) === '903').payload;

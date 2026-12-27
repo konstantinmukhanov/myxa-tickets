@@ -164,7 +164,7 @@ ok('брони получают админы и сотрудники этого 
   assert(since(n, 'sendMessage', 222)[0].payload.text.includes('Финдус, 30.12 в 16:00'));
   assert.deepStrictEqual(access(222), ['сотрудник:F-3012-16', 'сотрудник:K-2612-15', 'сотрудник:K-2612-17']);
   assert(last(msg(KSENIA, '/bron')).text.includes('Анна'));
-  assert(toast(btn(KSENIA, 'rb|ok|' + r.booking.id)).startsWith('Выкуплено'));
+  assert(toast(btn(KSENIA, 'rb|okok|' + r.booking.id)).startsWith('Выкуплено'));
   S.props.TK_JOBS = '[]';
 });
 

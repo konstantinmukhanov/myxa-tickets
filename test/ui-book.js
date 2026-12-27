@@ -222,7 +222,7 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(/Ждёт оплаты/.test(await p.textContent('#my')) && /Viber/.test(await p.textContent('#my')), 'моя бронь');
   await shot(p, 's6-my-wait');
   const id = bookings().find((r) => r[24] === 'maria@example.com')[0];
-  bot({ update_id: 900, callback_query: { id: 'q', from: K, data: 'rb|ok|' + id, message: { chat: { id: 111 }, message_id: 7 } } });
+  bot({ update_id: 900, callback_query: { id: 'q', from: K, data: 'rb|okok|' + id, message: { chat: { id: 111 }, message_id: 7 } } });
   tkRunJobs();
   await p.reload();
   await p.waitForSelector('#my:not(.hidden)');

@@ -181,7 +181,7 @@ ok('донат: отменили раньше, чем собралась кар�
 ok('команда может отменить запись; отметить выкуп или подарок по ней нельзя', () => {
   const r = rb(IVAN, { action: 'book', show: 'D-2001-18', name: 'Иван', seats: 2 });
   tkRunJobs();
-  ['ok', 'g', 'gg', 'p', 'pp'].forEach((act) => {
+  ['ok', 'okok', 'g', 'gg', 'p', 'pp'].forEach((act) => {
     botBtn(KOSTYA, 'rb|' + act + '|' + r.booking.id);
     assert.deepStrictEqual([booking(r.booking.id)[12], booking(r.booking.id)[21] || ''], ['записан', ''], act);
   });
@@ -315,7 +315,7 @@ ok('email: «Моя бронь» — срок и отмена; неверный 
 
 ok('email: выкуп отметили — письмо с билетами и QR; «Моя бронь» показывает билет', () => {
   const id = rows('Брони').find((r) => r[26] === key)[0];
-  botBtn(KOSTYA, 'rb|ok|' + id);
+  botBtn(KOSTYA, 'rb|okok|' + id);
   assert.strictEqual(booking(id)[12], 'выкуплена');
   const n = S.mails.length;
   tkRunJobs();
