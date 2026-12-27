@@ -482,7 +482,7 @@ function rbLabel_(show, start) {
 
 function rbTeamText_(b, show, start) {
   return '<b>🎫 Бронь · ' + tkEsc_(rbLabel_(show, start)) + '</b>\n' +
-    tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram — написать ему нельзя, ждём, что напишет сам</i>') + '\n' +
+    tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram — написать ему нельзя, ждём, что напишет сам</i>') + '\n\n' +
     rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + (b.gift ? '🎁 подарок' : tkMoney_(b.sum) + ' дин.') + '</b>\n' +
     'Выкупить до ' + rbWhen_(b.deadline) + ' · <code>' + b.id + '</code>';
 }
@@ -510,7 +510,7 @@ function rbActionRows_(b) {
 
 function rbNotifyTeamNew_(b, show, start) {
   const free = rbFree_(show, rbHeld_(rbBookings_()));
-  const text = rbTeamText_(b, show, start) + '\nСвободно ещё: ' + free + ' из ' + show.cap;
+  const text = rbTeamText_(b, show, start) + '\n\nСвободно ещё: ' + free + ' из ' + show.cap;
   const actions = rbActionRows_(b);
   const kb = { inline_keyboard: actions.concat(rbContactRows_(b)) };
   const msgs = [];
