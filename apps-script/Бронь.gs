@@ -30,7 +30,8 @@ const RB = {
   HOLD_H: 24,               // на выкуп — сутки…
   PAY_BEFORE_START_H: 2,    // …но не позже чем за 2 часа до начала
   REMIND_BEFORE_DEADLINE_H: 3,
-  REMIND_BEFORE_START_H: 24, // напоминание о спектакле — за сутки до начала, как у записей через формы
+  MUTED: 'Напоминания у вас выключены. Включить — /start.', // вместо обещания напомнить тем, кто нажал /stop
+  REMIND_BEFORE_START_H: 24, // напоминание о спектакле — за сутки до начала
   MAX_SEATS: 6,
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
   SITE_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/', // на тестовом стенде — свойство RB_SITE_URL
@@ -215,7 +216,7 @@ function rbStart_(show) {
   return Utilities.parseDate(s, TK.TZ, 'dd.MM.yyyy HH:mm');
 }
 
-/** Когда слать напоминание о спектакле: ровно за сутки до начала, как у записей через формы. */
+/** Когда слать напоминание о спектакле: ровно за сутки до начала. */
 function rbDayBeforeAt_(start) {
   return new Date(start.getTime() - RB.REMIND_BEFORE_START_H * 3600e3);
 }
@@ -999,6 +1000,21 @@ function rbSummaryText_(member) {
 
 /* ===================== Таймер: сроки и напоминания ===================== */
 
+/** Кто выключил напоминания командой /stop: { chat_id: true }. Лист ведёт «Бот.gs». */
+function rbMutedChats_() {
+  const sh = SpreadsheetApp.getActive().getSheetByName('Бот · подписчики');
+  const out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().forEach(function (r) {
+    if (String(r[5]) === 'нет') out[String(r[0])] = true;
+  });
+  return out;
+}
+
+function rbMuted_(b) {
+  return b.channel !== 'email' && !!rbMutedChats_()[b.chat];
+}
+
 /** Раз в 10 минут: снимает просроченные брони, напоминает о сроке и накануне спектакля, а наутро после показа — закрыть продажи. */
 function rbTick() {
   try { tkRemindClose_(); } catch (err) { console.error(err && err.stack ? err.stack : err); }
@@ -1008,6 +1024,12 @@ function rbTick() {
   const todo = [];
   try {
     const now = rbNowMs_();
+    let mutedChats = null;
+    const muted = function (b) { // напоминания выключены: отметку не ставим — включит снова, и напоминание придёт
+      if (b.channel === 'email') return false;
+      if (!mutedChats) mutedChats = rbMutedChats_();
+      return !!mutedChats[b.chat];
+    };
     const showsCache = {};
     const getShow = function (code) {
       const k = code.toUpperCase();
@@ -1025,14 +1047,14 @@ function rbTick() {
         if (now >= b.deadline.getTime()) {
           rbClose_(b, RB.STATUS.EXPIRED, 'срок');
           todo.push({ kind: 'expired', b: b, x: x });
-        } else if (!b.remDeadline && now >= b.deadline.getTime() - RB.REMIND_BEFORE_DEADLINE_H * 3600e3) {
+        } else if (!b.remDeadline && now >= b.deadline.getTime() - RB.REMIND_BEFORE_DEADLINE_H * 3600e3 && !muted(b)) {
           rbSet_(b, 'remDeadline', 'да');
           todo.push({ kind: 'deadline', b: b, x: x });
         }
         return;
       }
       // выкуплена или запись за донат: напоминание за сутки до начала; кто выкупил позже, получает адрес и правила вместе с билетами
-      if (!b.remDay && now >= rbDayBeforeAt_(x.start).getTime() && now < x.start.getTime()) {
+      if (!b.remDay && now >= rbDayBeforeAt_(x.start).getTime() && now < x.start.getTime() && !muted(b)) {
         rbSet_(b, 'remDay', 'да');
         todo.push({ kind: 'day', b: b, x: x });
       }
@@ -1451,7 +1473,7 @@ function rbTextGoing_(b, show, start) {
     'Мест: <b>' + b.seats + '</b>. Вход за донат: сумму выбираете сами.\n' +
     (b.channel === 'email' ? 'Ниже ваш билет, один на всех. Покажите QR на входе.' : 'Билет с QR, один на всех, придёт следующим сообщением. Покажите его на входе.') +
     '\n\nАдрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
-    (late ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.' : 'За сутки до начала пришлём напоминание.') +
+    (late ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.' : rbMuted_(b) ? RB.MUTED : 'За сутки до начала пришлём напоминание.') +
     '\n\nЕсли планы изменятся, отмените, пожалуйста, запись — место достанется другим.';
 }
 
@@ -1474,7 +1496,8 @@ function rbTextMine_(list) {
   }).join('\n\n') + '\n\n' +
     (waiting.length
       ? 'Чтобы выкупить билеты наличными, ' + (waiting.length === 1 ? rbAsk_(waiting[0].b, ' — договоримся о встрече') : 'напишите нам — кнопки ниже.') + rbNoNickNote_(waiting[0].b)
-      : 'Накануне спектакля пришлю напоминание с адресом.');
+      : rbMuted_(list[0].b) ? '' : 'Накануне спектакля пришлю напоминание с адресом.') +
+    (rbMuted_(list[0].b) ? (waiting.length ? '\n\n' : '') + RB.MUTED : '');
 }
 
 function rbTextDeadline_(b, show, start) {
@@ -1489,7 +1512,7 @@ function rbTextPaid_(b, show, start, late) {
     'Ниже ваши билеты — покажите QR на входе.\n\nАдрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
     (late
       ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.'
-      : 'Накануне пришлём напоминание.');
+      : rbMuted_(b) ? RB.MUTED : 'Накануне пришлём напоминание.');
 }
 
 function rbTextExpired_(b, show, start) {
