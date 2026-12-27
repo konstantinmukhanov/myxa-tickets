@@ -144,6 +144,7 @@ ok('бронь: зрителю подтверждение от напомина�
   assert(team[0].payload.text.includes('Анна @anna_p') && team[0].payload.text.includes('Свободно ещё: 22 из 26'));
   assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard.slice(0, 2).map((r) => r.map((b) => b.callback_data)), [['rb|ok|' + annaId, 'rb|g|' + annaId], ['rb|x|' + annaId]]);
   assert.strictEqual(team[0].payload.reply_markup.inline_keyboard[2][0].url, 'https://t.me/anna_p');
+  assert.strictEqual(team[0].payload.text.split('\n')[0], '<b>🎫 Бронь · Финдус и Рождество, пн, 28 декабря в 16:00</b>', 'первая строка целиком жирная');
   assert.strictEqual(JSON.parse(booking(annaId)[20]).length, 2, 'сообщения команде запомнены');
   assert.strictEqual(rb(null, { action: 'public' }).shows[0].free, 22);
 });

@@ -757,7 +757,7 @@ function rbTeamText_(b, show, start) {
   let who = tkEsc_(b.name);
   if (b.channel === 'email') who += ' · ✉️ ' + (b.email ? tkEsc_(b.email) : 'email') + (b.contact ? ' · ' + tkEsc_(b.contact) : '');
   else who += b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram' + (donate ? '' : ' — написать ему нельзя, ждём, что напишет сам') + '</i>';
-  return (donate ? '💛 <b>Запись за донат</b>' : '🎫 <b>Бронь</b>') + ' · ' + tkEsc_(rbLabel_(show, start)) + '\n' + who + '\n' +
+  return '<b>' + (donate ? '💛 Запись за донат' : '🎫 Бронь') + ' · ' + tkEsc_(rbLabel_(show, start)) + '</b>\n' + who + '\n' +
     rbList_(b) + ' — ' + rbSeatsWord_(b.seats) + (donate ? '' : ', <b>' + rbMoney_(b) + '</b>') + '\n' +
     (donate ? '' : 'Выкупить до ' + rbWhen_(b.deadline) + ' · ') + '<code>' + b.id + '</code>';
 }
