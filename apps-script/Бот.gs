@@ -25,13 +25,6 @@ const CONFIG = {
   // Куда писать, если планы изменились: ник, телефон или ссылка
   CONTACT: '@hd_bonik',
 
-  // Ники организаторов. Им приходят уведомления о новых записях и отказах.
-  // Каждый организатор должен один раз нажать «Старт» у бота.
-  ADMIN_USERNAMES: ['hd_bonik', 'mukhanova_illustrator'],
-
-  // Присылать организаторам сообщение о каждой новой записи через форму (true / false)
-  NOTIFY_NEW_REGISTRATIONS: true,
-
   // Как называть показ в напоминании. Кого нет в списке — «спектакль».
   SHOW_KIND: {
     'Курт звереет': 'спектакль-читакль',
@@ -128,9 +121,6 @@ function setup() {
 
 /* =====================  ПРИЁМ СООБЩЕНИЙ  ===================== */
 
-/** true, пока текущий запуск держит общую блокировку скрипта (чтобы не брать её второй раз). */
-var HOLDING_LOCK = false;
-
 /** Вебхук: Телеграм присылает сюда каждое сообщение и нажатие кнопки. */
 function doPost(e) {
   if (e && e.parameter && e.parameter.tk) return tkDoPost(e);
@@ -145,12 +135,10 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   // занято — отвечаем через ContentService (перенаправление): Телеграм пришлёт это сообщение ещё раз
   if (!lock.tryLock(25000)) return ContentService.createTextOutput('busy');
-  HOLDING_LOCK = true;
   try {
     if (seenUpdate_(u.update_id)) return ok;   // повторная доставка того же сообщения
     try { handleUpdate(u); } catch (err) { console.error(err && err.stack || err); }
   } finally {
-    HOLDING_LOCK = false;
     lock.releaseLock();
   }
   return ok;
@@ -188,7 +176,6 @@ function webhookInfo() {
 function pollTelegram() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(2000)) return;
-  HOLDING_LOCK = true;
   try {
     const props = PropertiesService.getScriptProperties();
     const offset = Number(props.getProperty('OFFSET') || 0);
@@ -199,7 +186,6 @@ function pollTelegram() {
       props.setProperty('OFFSET', String(u.update_id + 1));
     }
   } finally {
-    HOLDING_LOCK = false;
     lock.releaseLock();
   }
 }
@@ -214,30 +200,13 @@ function handleUpdate(u) {
   if (/^\/stop\b/.test(text)) return onStop(msg);
   if (/^\/my\b/.test(text)) return onMy(msg);
   if (/^\/afisha\b/.test(text)) return openAfisha(msg.chat.id) || sendAfisha(msg.chat.id, getRegistrations(), false);
-  const isAdmin = getAdminChats().includes(String(msg.chat.id)) || isAdminUser(msg.from);
-  if (isAdmin && /^\/cancel\b/.test(text)) return onAdminCancel(msg, text.replace(/^\/cancel(@\w+)?/, ''));
   send(msg.chat.id, 'Я бот-напоминалка Studio MYXA: за сутки до спектакля напоминаю о вашей записи.\n' +
     '/my — мои записи и отмена, /stop — не присылать напоминания.\n\n' +
     'Сообщения здесь никто не читает — по любым вопросам пишите нам: ' + CONFIG.CONTACT);
 }
 
 function onStart(msg) {
-  if (isAdminUser(msg.from)) {
-    addAdminChat(msg.chat.id);
-    // меню организатора: всё, что у гостя, плюс /cancel (гости его не видят)
-    tg('setMyCommands', { scope: { type: 'chat', chat_id: msg.chat.id }, commands: [
-      { command: 'start', description: 'Начать, как гость' },
-      { command: 'afisha', description: 'Афиша и билеты' },
-      { command: 'my', description: 'Мои билеты и записи' },
-      { command: 'stop', description: 'Не присылать напоминания' },
-      { command: 'cancel', description: 'Отменить запись гостя: /cancel @ник' },
-    ] });
-    send(msg.chat.id, '🔑 Вы подключены как организатор. Сюда приходят уведомления о новых записях, ' +
-      'отказах и закрытии дат по лимиту мест.\n' +
-      'Отменить запись гостя: /cancel @ник (или номер телефона, или имя из формы).\n\n' +
-      'Дальше бот отвечает вам так же, как гостю 👇');
-  }
-  // дальше — одинаково для гостя и организатора
+  dropAdminMenu_(msg.chat.id);
   const sub = upsertSubscriber(msg.chat.id, {
     username: msg.from.username || null, name: fullName(msg.from), active: true,
   });
@@ -252,6 +221,16 @@ function onStart(msg) {
     handleNotFound(sub, regs, false);
   }
   openAfisha(sub.chatId);
+}
+
+/** Раньше у организаторов было своё меню с /cancel. Кто его получил — один раз возвращаем общее. */
+function dropAdminMenu_(chatId) {
+  const props = PropertiesService.getScriptProperties();
+  let list = [];
+  try { list = JSON.parse(props.getProperty('ADMIN_CHATS') || '[]'); } catch (e) {}
+  if (!list.includes(String(chatId))) return;
+  tg('deleteMyCommands', { scope: { type: 'chat', chat_id: chatId } });
+  props.setProperty('ADMIN_CHATS', JSON.stringify(list.filter(x => x !== String(chatId))));
 }
 
 /** Кнопка «Открыть афишу» («Бронь.gs»). false — афиша пуста или не подключена. */
@@ -296,8 +275,6 @@ function sendBookings(chatId) {
  */
 function handleNotFound(sub, regs, viaPhone) {
   const cands = recentUnmatched(regs);
-  if (cands.length) notifyAdminsUnmatched(sub, cands);
-
   if (cands.length === 1) {
     const r = cands[0];
     return send(sub.chatId, (viaPhone ? 'По номеру запись не нашлась. ' : '') +
@@ -355,26 +332,6 @@ function onClaim(q, parts) {
 
   const sub = getSubscribers().find(s => s.chatId === chatId) || { chatId: chatId };
   confirmTo(chatId, upcomingFor(sub, getRegistrations()));
-
-  const who = [fullName(from), from.username ? '@' + from.username : '(без ника)'].join(' ');
-  getAdminChats().forEach(id => send(id, '🔗 ' + who + ' подтвердил(а), что это его/её запись:\n' +
-    '«' + sh.getName() + '» — ' + String(r[CONFIG.COL_DATE - 1]).trim() + ', в форме: «' + (old || '—') + '».\n' +
-    'Бот связал запись, напоминание придёт.'));
-}
-
-/** Сигнал организаторам: подключился человек, которого бот не нашёл, а рядом есть нераспознанные записи. */
-function notifyAdminsUnmatched(sub, cands) {
-  const admins = getAdminChats();
-  if (!admins.length) return;
-  const who = [sub.name || 'гость', sub.username ? '@' + sub.username : '(без ника)'].join(' ');
-  const list = cands.slice(0, 5).map(r =>
-    '• «' + r.show + '» — ' + r.dateText + ', в форме: «' + r.raw.trim() + '», записан(а) в ' + timeOf(r.stampText)
-  ).join('\n');
-  admins.forEach(id => send(id, '⚠️ Подключился ' + who + ', но его/её запись бот не нашёл.\n' +
-    'Недавние записи, которые бот ни с кем не связал:\n' + list + '\n\n' +
-    (cands.length === 1 ? 'Бот спросил гостя, его ли это запись.'
-                        : 'Записей несколько, бот не стал гадать.') +
-    '\nЧтобы связать вручную, допишите в ячейку «Телеграм» нужной записи: [tg:' + sub.chatId + ']'));
 }
 
 /** «21.10.2026 19:20:15» → «19:20» */
@@ -455,9 +412,6 @@ function onCallback(q) {
   if (parts[0] === 'k') return keepBooking(q, parts);   // «Нет, приду»
   if (parts[0] === 'p') return askPhone(chatId);         // «Поискать по номеру телефона»
   if (parts[0] === 'y') return onClaim(q, parts);        // «Да, это моя запись»
-  if (parts[0] === 'o') return onOpenForm(q, parts);     // организатор: «Открыть форму»
-  if (parts[0] === 'a' || parts[0] === 'b') return onAdminCancelStep(q, parts);   // организатор: выбор записи
-  if (parts[0] === 'A') return onAdminCancelConfirm(q, parts);                    // организатор: «Да, отменить»
   if (parts[0] === 'n') {                                // «Нет, не моя»
     tg('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
     const sub = getSubscribers().find(s => s.chatId === String(chatId)) || {};
@@ -663,7 +617,7 @@ function findShow(sheetId, dateDigits) {
   return getRegistrations().find(r => String(r.sheetId) === String(sheetId) && digits(r.dateText) === String(dateDigits)) || null;
 }
 
-/** «Да, не приду»: отменяем запись, сообщаем организаторам. */
+/** «Да, не приду»: отменяем запись. */
 function onCancel(q, parts) {
   const chatId = String(q.message.chat.id);
   const sheetId = parts[1], dateDigits = parts[2];
@@ -697,19 +651,8 @@ function onCancel(q, parts) {
   }
 
   send(chatId, 'Спасибо, что предупредили! Отменили вашу запись на «' + show + '» — ' + dateText +
-    ' и передали организаторам. Напоминание об этом показе больше не придёт.\n' +
+    '. Напоминание об этом показе больше не придёт.\n' +
     'Будем рады видеть вас на других спектаклях 🙂');
-
-  // уведомить организаторов
-  const who = [fullName(from), from.username ? '@' + from.username : ''].filter(Boolean).join(' ');
-  const seats = [kids ? kids + ' ' + plural(kids, 'ребёнок', 'ребёнка', 'детей') : '',
-                 adults ? adults + ' ' + plural(adults, 'взрослый', 'взрослых', 'взрослых') : '']
-                .filter(Boolean).join(' + ');
-  const note = (isTest ? '🧪 ТЕСТ\n' : '') +
-    '😔 Не придёт: ' + (who || 'гость') + '\n' +
-    '«' + show + '» — ' + dateText +
-    (seats ? '\nМест освобождается: ' + seats : '');
-  getAdminChats().forEach(id => send(id, note));
 
   if (!isTest) {
     const sh = sheet(CONFIG.CANCELLED, CANCEL_HEAD);
@@ -717,11 +660,6 @@ function onCancel(q, parts) {
       chatId, fullName(from), from.username || '', show, dateText, String(kids || ''), String(adults || ''), now(),
     ]]);
     if (mine) markRowCancelled(mine);
-    // освободились места — возможно, дату можно открыть обратно
-    const showSheet = SpreadsheetApp.getActive().getSheets().find(s => String(s.getSheetId()) === String(sheetId));
-    if (showSheet) {
-      try { checkCapacity(showSheet); } catch (err) { console.error(err && err.stack || err); }
-    }
   }
 }
 
@@ -764,11 +702,7 @@ function onNewRegistration(e) {
   if (!e || !e.range) return;
   wakeReminders();                       // новая запись — пусть бот пересчитает ближайшее напоминание
   const sh = e.range.getSheet(), row = e.range.getRow();
-  if (CONFIG.NOTIFY_NEW_REGISTRATIONS) {
-    try { notifyRegistration(sh, row, false); } catch (err) { console.error(err && err.stack || err); }
-  }
   try { confirmNewToGuest(sh, row); } catch (err) { console.error(err && err.stack || err); }
-  try { checkCapacity(sh); } catch (err) { console.error(err && err.stack || err); }
 }
 
 /** Если записавшийся уже подключён к боту — сразу подтверждаем ему запись. */
@@ -792,363 +726,6 @@ function confirmNewToGuest(sh, rowNum) {
   }
 }
 
-function notifyRegistration(sh, rowNum, isTest) {
-  if (String(sh.getRange(1, 1).getDisplayValue()).trim() !== CONFIG.REG_HEADER) return;
-  const admins = getAdminChats();
-  if (!admins.length) return;
-
-  const width = Math.max(CONFIG.COL_DATE, CONFIG.COL_KIDS, CONFIG.COL_ADULTS, CONFIG.COL_CONTACT);
-  const rows = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), width).getDisplayValues();
-  const r = rows[rowNum - 2];
-  if (!r) return;
-  const show = sh.getName();
-  const dateText = String(r[CONFIG.COL_DATE - 1]).trim();
-  const raw = String(r[CONFIG.COL_CONTACT - 1]).trim();
-  const kids = toInt(r[CONFIG.COL_KIDS - 1]), adults = toInt(r[CONFIG.COL_ADULTS - 1]);
-
-  // всего на этот показ
-  let tk = 0, ta = 0, tn = 0;
-  for (const x of rows) {
-    if (String(x[CONFIG.COL_DATE - 1]).trim() !== dateText) continue;
-    tn++; tk += toInt(x[CONFIG.COL_KIDS - 1]); ta += toInt(x[CONFIG.COL_ADULTS - 1]);
-  }
-  // отказы на этот показ
-  let ck = 0, ca = 0, cn = 0;
-  const csh = sheet(CONFIG.CANCELLED, CANCEL_HEAD);
-  if (csh.getLastRow() > 1) {
-    for (const c of csh.getRange(2, 1, csh.getLastRow() - 1, CANCEL_HEAD.length).getDisplayValues()) {
-      if (c[3] !== show || c[4] !== dateText) continue;
-      cn++; ck += toInt(c[5]); ca += toInt(c[6]);
-    }
-  }
-
-  // подключён ли человек к напоминаниям
-  const c = parseContact(raw);
-  const subscribed = getSubscribers().some(s => s.active && matches(s, c));
-
-  const seat = (k, a) => [k ? k + ' ' + plural(k, 'ребёнок', 'ребёнка', 'детей') : '',
-                          a ? a + ' ' + plural(a, 'взрослый', 'взрослых', 'взрослых') : '']
-                         .filter(Boolean).join(' + ') || '—';
-  const text = (isTest ? '🧪 ТЕСТ\n' : '') +
-    '🎟 Новая запись: «' + show + '» — ' + dateText + '\n' +
-    (raw || '(контакт не указан)') + ' · ' + seat(kids, adults) + '\n' +
-    (c.username || c.phone ? '' : c.nameKey
-      ? '⚠️ указано только имя — бот найдёт запись, если оно совпадёт с именем в Телеграме\n'
-      : '⚠️ ник/номер не распознан — бот найдёт запись, только если человек выберет показ сам\n') +
-    (subscribed ? '🔔 уже подключён к напоминаниям\n' : '') +
-    '\nВсего на этот показ: ' + seat(tk - ck, ta - ca) +
-      ' (' + (tk - ck + ta - ca) + ' ' + plural(tk - ck + ta - ca, 'место', 'места', 'мест') +
-      (limitFor(sh) ? ' из ' + limitFor(sh) : '') + ')' +
-    (cn ? '\nОтказались: ' + cn + ' (' + seat(ck, ca) + ')' : '');
-
-  // Под настоящим уведомлением — кнопка «Отменить эту запись» (под тестовым её нет: тест показывает реальную запись)
-  const extra = isTest ? {} : { reply_markup: { inline_keyboard: [[adminCancelButton({
-    sheetId: sh.getSheetId(), row: rowNum, stampText: String(r[0]),
-  }, true)]] } };
-  admins.forEach(id => send(id, text, extra));
-}
-
-
-/* =====================  ЛИМИТ МЕСТ  ===================== */
-/*
- * Лимит берётся из описания второго раздела формы («…всего 25 шт»), отдельно на каждую дату.
- * Набрали лимит (дети + взрослые, за вычетом отказов через бота) — дата убирается из вопроса
- * «Дата спектакля». Не осталось открытых дат — форма закрывается.
- * Освободились места — дата (и форма) открываются обратно.
- * Бот открывает обратно только то, что закрыл сам: формы и даты, закрытые вами, он не трогает.
- */
-
-/** Форма, привязанная к листу спектакля (или null). */
-function formFor(sh) {
-  const url = sh.getFormUrl && sh.getFormUrl();
-  if (!url) return null;
-  const m = String(url).match(/\/forms\/d\/([A-Za-z0-9_-]{20,})/);
-  return m ? FormApp.openById(m[1]) : FormApp.openByUrl(url);
-}
-
-/** Лимит мест из описания разделов формы (или её описания): «всего 25 шт» → 25. */
-function readLimit(form) {
-  const texts = form.getItems(FormApp.ItemType.PAGE_BREAK)
-    .map(it => it.getTitle() + '\n' + it.getHelpText());
-  texts.push(form.getDescription() || '');
-  for (const t of texts) {
-    const m = String(t).match(/всего\s*(\d+)/i) || String(t).match(/(\d+)\s*(?:мест|шт|человек|чел)/i);
-    if (m) return Number(m[1]);
-  }
-  return null;
-}
-
-/** Лимит для листа спектакля; кэшируется на 10 минут, чтобы не открывать форму на каждый чих. */
-function limitFor(sh) {
-  try {
-    const cache = CacheService.getScriptCache(), key = 'limit_' + sh.getSheetId();
-    const hit = cache.get(key);
-    if (hit !== null) return hit === '' ? null : Number(hit);
-    const form = formFor(sh);
-    const lim = form ? readLimit(form) : null;
-    cache.put(key, lim ? String(lim) : '', 600);
-    return lim;
-  } catch (e) { return null; }
-}
-
-/** Вопрос «Дата спектакля» (выбор одного / список / флажки) — как объект с getChoices/setChoices. */
-function dateQuestion(form) {
-  for (const it of form.getItems()) {
-    if (!/дата/i.test(it.getTitle())) continue;
-    const t = it.getType();
-    if (t === FormApp.ItemType.MULTIPLE_CHOICE) return it.asMultipleChoiceItem();
-    if (t === FormApp.ItemType.LIST) return it.asListItem();
-    if (t === FormApp.ItemType.CHECKBOX) return it.asCheckboxItem();
-  }
-  return null;
-}
-
-/** Сколько человек записано на дату: дети + взрослые минус отказы через бота. */
-function takenSeats(sh, dateText) {
-  const width = Math.max(CONFIG.COL_DATE, CONFIG.COL_KIDS, CONFIG.COL_ADULTS);
-  let n = 0;
-  if (sh.getLastRow() > 1) {
-    for (const r of sh.getRange(2, 1, sh.getLastRow() - 1, width).getDisplayValues()) {
-      if (String(r[CONFIG.COL_DATE - 1]).trim() === dateText) n += toInt(r[CONFIG.COL_KIDS - 1]) + toInt(r[CONFIG.COL_ADULTS - 1]);
-    }
-  }
-  const csh = sheet(CONFIG.CANCELLED, CANCEL_HEAD);
-  if (csh.getLastRow() > 1) {
-    for (const c of csh.getRange(2, 1, csh.getLastRow() - 1, CANCEL_HEAD.length).getDisplayValues()) {
-      if (c[3] === sh.getName() && c[4] === dateText) n -= toInt(c[5]) + toInt(c[6]);
-    }
-  }
-  return Math.max(n, 0);
-}
-
-/** Что закрыл бот: { formId: { dates: [...], form: true/false } } */
-function getClosedState() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('CLOSED_BY_BOT') || '{}'); }
-  catch (e) { return {}; }
-}
-function saveClosedState(st) {
-  PropertiesService.getScriptProperties().setProperty('CLOSED_BY_BOT', JSON.stringify(st));
-}
-
-/** Ключ для сортировки вариантов даты по времени. */
-function choiceSortKey(v) {
-  const dk = parseShowDate(v, null) || '9999-99-99';
-  const t = String(v).match(/(\d{1,2}):(\d{2})/);
-  return dk + ' ' + (t ? pad(t[1]) + t[2] : '0000');
-}
-
-/** Главная проверка: закрыть набранные даты, открыть освободившиеся. */
-function checkCapacity(sh) {
-  if (String(sh.getRange(1, 1).getDisplayValue()).trim() !== CONFIG.REG_HEADER) return;
-  const own = !HOLDING_LOCK;            // из обработки сообщения блокировка уже взята
-  const lock = LockService.getScriptLock();
-  if (own) lock.waitLock(20000);
-  try {
-    const form = formFor(sh);
-    if (!form) return;
-    const limit = readLimit(form);
-    const q = dateQuestion(form);
-    if (!limit || !q) return;
-
-    const formId = form.getId(), today = dayKey(0), show = sh.getName();
-    const st = getClosedState();
-    const mine = st[formId] || { dates: [], form: false };
-    const notes = [];
-
-    let choices = q.getChoices();
-    const values = choices.map(c => c.getValue());
-    const isUpcoming = v => { const dk = parseShowDate(v, null); return dk && dk >= today; };
-
-    // 1. Закрыть даты, где лимит набран
-    const keep = [];
-    for (const c of choices) {
-      const v = c.getValue();
-      if (isUpcoming(v)) {
-        const taken = takenSeats(sh, v);
-        if (taken >= limit) {
-          if (!mine.dates.includes(v)) {
-            mine.dates.push(v);
-            notes.push('🔒 «' + show + '» — ' + v + ': набрано ' + taken + ' из ' + limit +
-              (taken > limit ? ' (перебор ' + (taken - limit) + ')' : '') + '. Дата закрыта для записи.');
-          }
-          continue;
-        }
-      }
-      keep.push(c);
-    }
-
-    // 2. Открыть обратно даты, которые закрыл бот и где освободились места
-    const reopen = [];
-    mine.dates = mine.dates.filter(v => {
-      if (!isUpcoming(v)) return false;                  // прошедшие забываем
-      const taken = takenSeats(sh, v);
-      if (taken < limit) {
-        reopen.push(v);
-        notes.push('🔓 «' + show + '» — ' + v + ': освободились места, свободно ' + (limit - taken) +
-          '. Дата снова открыта для записи.');
-        return false;
-      }
-      return true;
-    });
-    for (const v of reopen) if (!keep.some(c => c.getValue() === v)) keep.push(q.createChoice(v));
-
-    // 3. Записать варианты, если что-то поменялось (вопрос не может остаться совсем без вариантов)
-    const newValues = keep.map(c => c.getValue());
-    const changed = newValues.length !== values.length || newValues.some((v, i) => v !== values[i]);
-    const openUpcoming = keep.filter(c => isUpcoming(c.getValue()) && !mine.dates.includes(c.getValue()));
-    if (changed && keep.length) {
-      keep.sort((a, b) => choiceSortKey(a.getValue()).localeCompare(choiceSortKey(b.getValue())));
-      q.setChoices(keep);
-    }
-
-    // 4. Форма целиком: закрыть, если открытых дат не осталось.
-    //    Открывает её бот только по кнопке организатора: закрыть её могло и ваше расписание.
-    let askOpen = false;
-    if (!openUpcoming.length && form.isAcceptingResponses() && mine.dates.length) {
-      form.setAcceptingResponses(false);
-      mine.form = true;
-      notes.push('🔒 Форма «' + show + '» закрыта: на все ближайшие даты места закончились.');
-    } else if (reopen.length && openUpcoming.length && !form.isAcceptingResponses()) {
-      askOpen = true;
-      notes.push('Форма «' + show + '» сейчас закрыта. Открыть её снова?');
-    }
-
-    if (mine.dates.length || mine.form) st[formId] = mine; else delete st[formId];
-    saveClosedState(st);
-    if (notes.length) {
-      const extra = askOpen ? { reply_markup: { inline_keyboard: [[
-        { text: '🔓 Открыть форму «' + show + '»', callback_data: 'o|' + sh.getSheetId() },
-      ]] } } : {};
-      getAdminChats().forEach(id => send(id, notes.join('\n\n'), extra));
-    }
-  } finally {
-    if (own) lock.releaseLock();
-  }
-}
-
-
-/** Кнопка «Открыть форму» (только для организаторов). */
-function onOpenForm(q, parts) {
-  const chatId = String(q.message.chat.id);
-  if (!getAdminChats().includes(chatId)) return;
-  tg('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
-  const sh = SpreadsheetApp.getActive().getSheets().find(s => String(s.getSheetId()) === parts[1]);
-  const form = sh && formFor(sh);
-  if (!form) return send(chatId, 'Не нашёл форму этого спектакля.');
-  if (form.isAcceptingResponses()) return send(chatId, 'Форма «' + sh.getName() + '» уже открыта.');
-  form.setAcceptingResponses(true);
-  const st = getClosedState();
-  if (st[form.getId()]) { st[form.getId()].form = false; saveClosedState(st); }
-  const who = fullName(q.from || {}) || 'Организатор';
-  getAdminChats().forEach(id => send(id, '🔓 ' + who + ' открыл(а) форму «' + sh.getName() + '». Запись снова идёт.'));
-}
-
-
-/* =====================  ОТМЕНА ЗАПИСИ ОРГАНИЗАТОРОМ: /cancel  ===================== */
-
-/** /cancel @nick | номер | имя — найти записи на ближайшие показы и предложить отменить. */
-function onAdminCancel(msg, arg) {
-  const chatId = String(msg.chat.id);
-  arg = String(arg || '').trim();
-  if (!arg) {
-    return send(chatId, 'Напишите, чью запись отменить, например:\n' +
-      '/cancel @anna_petrova\n/cancel +381641234567\n/cancel Анна Петрова');
-  }
-  const q = parseContact(arg);
-  const needle = arg.toLowerCase().replace(/^@/, '').trim();
-  const today = dayKey(0);
-  const found = getRegistrations().filter(r => r.dateKey >= today && !r.cancelMark && (
-    (q.username && r.username === q.username) ||
-    (q.phone && r.phone === q.phone) ||
-    (q.nameKey && r.nameKey === q.nameKey) ||
-    (needle.length >= 3 && r.raw.toLowerCase().includes(needle))
-  )).sort((a, b) => a.dateKey.localeCompare(b.dateKey)).slice(0, 10);
-
-  if (!found.length) return send(chatId, 'Не нашёл записей на ближайшие показы по «' + arg + '».');
-  send(chatId, 'Записи по «' + arg + '». Нажмите ту, которую нужно отменить:', {
-    reply_markup: { inline_keyboard: found.map(r => [adminCancelButton(r)]) },
-  });
-}
-
-/** Кнопка отмены записи для организатора. short — короткая, под уведомлением о новой записи. */
-function adminCancelButton(r, short) {
-  return {
-    text: short ? '❌ Отменить эту запись'
-                : '❌ «' + r.show + '» — ' + r.dateText + ' · ' + r.raw.trim() + ' · ' + (r.kids + r.adults) + ' чел.',
-    callback_data: 'a|' + r.sheetId + '|' + r.row + '|' + digits(r.stampText) + (short ? '|s' : ''),
-  };
-}
-
-function findRegByRow(sheetId, row, stampDigits) {
-  return getRegistrations().find(r => String(r.sheetId) === String(sheetId) && String(r.row) === String(row) &&
-    digits(r.stampText) === String(stampDigits)) || null;
-}
-
-/** Первое нажатие — «Да, отменить / Нет»; «Нет» возвращает кнопку. */
-function onAdminCancelStep(q, parts) {
-  if (!getAdminChats().includes(String(q.message.chat.id))) return;
-  const tail = parts.slice(1).join('|');
-  if (parts[0] === 'a') {
-    return editRow(q, parts[1], parts[2], [
-      { text: '✅ Да, отменить', callback_data: 'A|' + tail },
-      { text: '↩️ Нет', callback_data: 'b|' + tail },
-    ]);
-  }
-  const r = findRegByRow(parts[1], parts[2], parts[3]);
-  editRow(q, parts[1], parts[2], r ? [adminCancelButton(r, parts[4] === 's')] : null);
-}
-
-/** «Да, отменить»: помечаем строку, пишем отказ, предупреждаем гостя и второго организатора. */
-function onAdminCancelConfirm(q, parts) {
-  const chatId = String(q.message.chat.id);
-  if (!getAdminChats().includes(chatId)) return;
-  const r = findRegByRow(parts[1], parts[2], parts[3]);
-  editRow(q, parts[1], parts[2], null);
-  if (!r) return send(chatId, 'Не нашёл эту запись — возможно, строки в таблице сдвинулись. Отмените её заново.');
-  if (r.cancelMark) return send(chatId, 'Эта запись уже отменена.');
-
-  const subs = getSubscribers().filter(s => matches(s, r));
-  const g = subs[0];
-  const csh = sheet(CONFIG.CANCELLED, CANCEL_HEAD);
-  csh.getRange(csh.getLastRow() + 1, 1, 1, CANCEL_HEAD.length).setNumberFormat('@').setValues([[
-    g ? g.chatId : '', g ? g.name : r.raw.trim(), g ? (g.username || '') : (r.username || ''),
-    r.show, r.dateText, String(r.kids || ''), String(r.adults || ''), now(),
-  ]]);
-  markRowCancelled(r);
-
-  for (const s of subs) {
-    if (s.active) send(s.chatId, 'Ваша запись на «' + r.show + '» — ' + r.dateText + ' отменена. ' +
-      'Если это ошибка, напишите нам: ' + CONFIG.CONTACT);
-  }
-  const who = fullName(q.from || {}) || 'Организатор';
-  const seats = seatsLine(r.kids, r.adults).replace('Вы записаны: ', '').replace('.\n', '');
-  getAdminChats().forEach(id => send(id, '❌ ' + who + ' отменил(а) запись:\n«' + r.show + '» — ' + r.dateText +
-    '\nВ форме: «' + r.raw.trim() + '»' + (seats ? ', ' + seats : '') +
-    (subs.some(s => s.active) ? '\nГостю отправлено сообщение об отмене.' : '')));
-
-  const sh = SpreadsheetApp.getActive().getSheets().find(s => String(s.getSheetId()) === String(r.sheetId));
-  if (sh) { try { checkCapacity(sh); } catch (err) { console.error(err && err.stack || err); } }
-}
-
-
-/* =====================  ОРГАНИЗАТОРЫ  ===================== */
-
-function isAdminUser(from) {
-  const u = String((from && from.username) || '').toLowerCase();
-  return Boolean(u) && CONFIG.ADMIN_USERNAMES.map(x => String(x).replace(/^@/, '').toLowerCase()).includes(u);
-}
-
-function getAdminChats() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('ADMIN_CHATS') || '[]'); }
-  catch (e) { return []; }
-}
-
-function addAdminChat(chatId) {
-  const list = getAdminChats();
-  if (!list.includes(String(chatId))) list.push(String(chatId));
-  PropertiesService.getScriptProperties().setProperty('ADMIN_CHATS', JSON.stringify(list));
-}
-
 
 /* =====================  ПРОВЕРКИ (запускать вручную)  ===================== */
 
@@ -1170,76 +747,6 @@ function previewTomorrow() {
     console.log('→ ' + (x.name || x.chatId) + ': «' + x.show + '» ' + x.dateText +
       (done ? ' — уже отправлено' : ' — отправка ~' + at));
   });
-}
-
-/**
- * Присылает организаторам пример напоминания — по последнему показу из таблицы,
- * с рабочей кнопкой «Не смогу прийти» (в тестовом режиме: в лист отказов не пишет).
- * Перед запуском организатор должен один раз нажать «Старт» у бота.
- */
-function testReminder() {
-  const admins = getAdminChats();
-  if (!admins.length) {
-    throw new Error('Организаторы ещё не подключены: откройте бота в Телеграме и нажмите «Старт» ' +
-      '(ваш ник должен быть в CONFIG.ADMIN_USERNAMES), потом запустите testReminder снова.');
-  }
-  const regs = getRegistrations().sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  if (!regs.length) throw new Error('В таблице нет ни одной записи.');
-  const r = regs[0];
-  admins.forEach(id => sendReminder(id, r, true));
-  console.log('Тестовое напоминание отправлено организаторам (' + admins.length + '): «' + r.show + '» ' + r.dateText);
-}
-
-/** Присылает организаторам пример уведомления о новой записи — по самой свежей записи в таблице. */
-function testNewRegistration() {
-  if (!getAdminChats().length) {
-    throw new Error('Организаторы ещё не подключены: нажмите «Старт» у бота, потом запустите снова.');
-  }
-  let best = null;
-  for (const sh of SpreadsheetApp.getActive().getSheets()) {
-    if (String(sh.getRange(1, 1).getDisplayValue()).trim() !== CONFIG.REG_HEADER) continue;
-    const n = sh.getLastRow() - 1;
-    if (n < 1) continue;
-    sh.getRange(2, 1, n, 1).getDisplayValues().forEach((v, i) => {
-      const t = stampMs(v[0]);
-      if (!best || t > best.t) best = { sh: sh, row: i + 2, t: t };
-    });
-  }
-  if (!best) throw new Error('В таблице нет ни одной записи.');
-  notifyRegistration(best.sh, best.row, true);
-  console.log('Отправлено: «' + best.sh.getName() + '», строка ' + best.row);
-}
-
-/**
- * Проверка форм: для каждого спектакля показывает в журнале, какой лимит найден,
- * какие даты стоят в форме и сколько на них записано. Ничего не меняет.
- * Первый запуск заодно даёт скрипту разрешение работать с формами.
- */
-function auditForms() {
-  const st = getClosedState();
-  for (const sh of SpreadsheetApp.getActive().getSheets()) {
-    if (String(sh.getRange(1, 1).getDisplayValue()).trim() !== CONFIG.REG_HEADER) continue;
-    const lines = ['', '=== «' + sh.getName() + '»'];
-    const form = formFor(sh);
-    if (!form) { console.log(lines.concat('  форма не привязана').join('\n')); continue; }
-    lines.push('  форма: «' + form.getTitle() + '», ' + (form.isAcceptingResponses() ? 'принимает записи' : 'ЗАКРЫТА'));
-    const limit = readLimit(form);
-    lines.push('  лимит: ' + (limit ? limit + ' человек на дату' : 'НЕ НАЙДЕН (нужен текст вида «всего 25 шт» в описании раздела)'));
-    const q = dateQuestion(form);
-    if (!q) {
-      lines.push('  вопрос с датой: НЕ НАЙДЕН');
-    } else {
-      lines.push('  даты в форме:');
-      for (const c of q.getChoices()) {
-        const v = c.getValue(), dk = parseShowDate(v, null);
-        lines.push('    • ' + v + ' — записано ' + takenSeats(sh, v) + (limit ? ' из ' + limit : '') +
-          (!dk ? '  (дата не распознана)' : dk < dayKey(0) ? '  (прошла)' : ''));
-      }
-    }
-    const mine = st[form.getId()];
-    if (mine) lines.push('  закрыто ботом: ' + (mine.dates.join('; ') || '—') + (mine.form ? '; форма целиком' : ''));
-    console.log(lines.join('\n'));
-  }
 }
 
 /** Записи, в которых не удалось распознать ни ник, ни номер. */

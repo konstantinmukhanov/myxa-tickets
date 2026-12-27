@@ -6,6 +6,7 @@ const vm = require('vm');
 const { install } = require('./gas');
 
 const S = install();
+Utilities.sleep = () => {};
 // методы таблицы, которые нужны только напоминалке
 const ss = SpreadsheetApp.getActive();
 ss.getSheets = () => Object.values(S.sheets);
@@ -163,10 +164,34 @@ ok('бронь и запись через форму вместе: приход�
   assert(m.length === 2 && m[1].text.startsWith('Ваши записи:\n• «Именинный пирог»'));
 });
 
-ok('организатор: сообщение организатора, затем то же, что гостю', () => {
+ok('организатор — обычный зритель: без приветствия, /cancel и уведомлений; старое меню снимается один раз', () => {
   addBooking('RKOST1', 'F-2812-16', KOSTYA, 'ждёт оплаты', '24.12.2026 12:00');
+  S.props.ADMIN_CHATS = '["111","112"]';
+  const n = S.tg.length;
   const m = reply(KOSTYA, '/start');
-  assert(m[0].text.startsWith('🔑 Вы подключены как организатор') && m[1].text.includes('Ваши билеты'));
+  assert(m.length === 1 && m[0].text.includes('Ваши билеты'), JSON.stringify(m.map((x) => x.text)));
+  say(KOSTYA, '/start');
+  assert.deepStrictEqual(S.tg.slice(n).filter((c) => c.method.endsWith('MyCommands')).map((c) => [c.method, c.payload.scope]), [['deleteMyCommands', { type: 'chat', chat_id: 111 }]]);
+  assert.strictEqual(S.props.ADMIN_CHATS, '["112"]');
+  assert(say(KOSTYA, '/cancel @maria_test')[0].text.startsWith('Я бот-напоминалка'));
+  // новая запись через форму организаторам не приходит
+  const k = S.tg.length;
+  onNewRegistration({ range: { getSheet: () => form, getRow: () => 2 } });
+  assert.deepStrictEqual(S.tg.slice(k).filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.chat_id)), ['505'], 'только подтверждение зрителю');
+});
+
+ok('напоминание и «Не приду» по записи через форму — без сообщений организаторам', () => {
+  at('16.01.2027 16:05');
+  let n = S.tg.length;
+  sendReminders();
+  const r = S.tg.slice(n).filter((c) => c.method === 'sendMessage');
+  assert.deepStrictEqual(r.map((c) => String(c.payload.chat_id)), ['505']);
+  const data = r[0].payload.reply_markup.inline_keyboard[0][0].callback_data;
+  n = S.tg.length;
+  doPost({ parameter: { key: 'KEY' }, postData: { contents: JSON.stringify({ update_id: ++upd, callback_query: { id: 'q', from: FORM, data: data.replace(/^x/, 'X'), message: { chat: { id: FORM.id }, message_id: 5, reply_markup: r[0].payload.reply_markup } } }) } });
+  const c = S.tg.slice(n).filter((x) => x.method === 'sendMessage');
+  assert(c.length === 1 && String(c[0].payload.chat_id) === '505' && c[0].payload.text.startsWith('Спасибо, что предупредили!') && !c[0].payload.text.includes('организатор'), JSON.stringify(c.map((x) => x.payload)));
+  at('23.12.2026 16:00');
 });
 
 ok('сбой в брони не ломает ответ бота', () => {
