@@ -165,7 +165,13 @@ ok('брони получают админы и сотрудники этого 
   assert.deepStrictEqual(access(222), ['сотрудник:F-3012-16', 'сотрудник:K-2612-15', 'сотрудник:K-2612-17']);
   assert(last(msg(KSENIA, '/bron')).text.includes('Анна'));
   assert(toast(btn(KSENIA, 'rb|okok|' + r.booking.id)).startsWith('Выкуплено'));
-  S.props.TK_JOBS = '[]';
+  // об отправке билетов узнают все админы и сотрудники показа, остальные в команде — нет
+  n = mark();
+  tkRunJobs();
+  const got = since(n, 'sendMessage').filter((c) => c.payload.text.startsWith('🎟 Билеты отправлены')).map((c) => String(c.payload.chat_id)).sort();
+  assert.deepStrictEqual(got, tkTeam_().filter((m) => m.active && tkCan_(m, 'book', 'F-3012-16')).map((m) => String(m.id)).sort());
+  assert(got.includes('111') && got.includes('222'), got.join());
+  assert(tkTeam_().some((m) => m.active && !tkCan_(m, 'book', 'F-3012-16')) && got.length < tkTeam_().filter((m) => m.active).length, 'есть кому не писать');
 });
 
 ok('контакт для выкупа: свой у показа, иначе Анастасия', () => {

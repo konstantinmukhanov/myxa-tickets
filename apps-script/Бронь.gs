@@ -1576,8 +1576,15 @@ function rbSendTickets_(job) {
     tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(rbViewer_(b)) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
   } else if (!donate || why) { // о каждой записи за донат отдельно не пишем — итог виден в самом сообщении
-    tkSend_(job.chatId, '🎟 Билеты отправлены: ' + tkEsc_(rbViewer_(b)) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.' +
+    const sent = '🎟 Билеты отправлены: ' + tkEsc_(rbViewer_(b)) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.';
+    tkSend_(job.chatId, sent +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
+    // о выкупе и подарке узнают все админы и сотрудники показа; предупреждение о картинке — только тому, кто нажал кнопку
+    if (!donate) {
+      rbTeamFor_(b.show).forEach(function (m) {
+        if (String(m.id) !== String(job.chatId)) tkSend_(m.id, sent);
+      });
+    }
   }
   const fresh = rbBooking_(b.id) || b; // пока отправляли, бронь могли отметить подарком
   if (fresh.status !== b.status) return; // успели отменить
