@@ -481,7 +481,7 @@ function rbLabel_(show, start) {
 }
 
 function rbTeamText_(b, show, start) {
-  return '🎫 <b>Бронь</b> · ' + tkEsc_(rbLabel_(show, start)) + '\n' +
+  return '<b>🎫 Бронь · ' + tkEsc_(rbLabel_(show, start)) + '</b>\n' +
     tkEsc_(b.name) + (b.nick ? ' ' + tkEsc_(b.nick) : ' · <i>без ника в Telegram — написать ему нельзя, ждём, что напишет сам</i>') + '\n' +
     rbListText_(b.n) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + (b.gift ? '🎁 подарок' : tkMoney_(b.sum) + ' дин.') + '</b>\n' +
     'Выкупить до ' + rbWhen_(b.deadline) + ' · <code>' + b.id + '</code>';
