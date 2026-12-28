@@ -99,6 +99,7 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   const doorText = await page.textContent('#card');
   const doorStats = await page.textContent('#stats');
   await shot('9-door-sold');
+  if (!/Прошло \d+ из \d+ чел\./.test(doorStats)) throw new Error('на входе не видно, сколько ждём: ' + doorStats);
   if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
   // без бумажного билета: по кнопке на каждую цену из «Показов»
   await page.evaluate(() => { window.__ask = []; window.Telegram.WebApp.showConfirm = (t, cb) => { window.__ask.push(t); cb(true); }; });
