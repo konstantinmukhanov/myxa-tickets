@@ -448,6 +448,53 @@ ok('продажа на входе: один скан — продан и про
   assert.strictEqual(r.title, 'Билет аннулирован');
 });
 
+ok('продажа на входе кнопкой: без бумажного билета, повтор не удваивает, отмена аннулирует', () => {
+  const S13 = 'F-1912-13';
+  const show = () => api(ADMIN, { action: 'init' }).shows.find((s) => s.code === S13);
+  // кнопки — по ценам из «Показов»: добавили цену на двоих — появилась кнопка
+  const types = () => show().types.map((t) => [t.key, t.persons, t.price]);
+  const before = types();
+  assert(before.length && before.every((t) => t[2] > 0), JSON.stringify(before));
+  const at = S.sheets['Показы'].rows.findIndex((r) => r && r[0] === S13);
+  const old = S.sheets['Показы'].rows[at][12];
+  S.sheets['Показы'].rows[at][12] = '';
+  assert(!types().some((t) => t[0] === 'pair'));
+  S.sheets['Показы'].rows[at][12] = 4500;
+  assert.deepStrictEqual(types().find((t) => t[0] === 'pair'), ['pair', 2, 4500]);
+  const st0 = api(ADMIN, { action: 'stats', show: S13 }).stats;
+  const n = sheetRows('Билеты').length;
+  const buy = (o) => api(KSENIA, Object.assign({ action: 'door_sale', show: S13, type: 'pair', gift: false }, o)).result;
+  let r = buy({ rid: 'tap-1' });
+  assert.deepStrictEqual([r.level, r.title], ['ok', 'Продан · 4 500 дин. · проходите']);
+  assert.deepStrictEqual([r.stats.inPersons, r.stats.soldPersons, r.stats.cash], [st0.inPersons + 2, st0.soldPersons + 2, st0.cash + 4500]);
+  const row = sheetRows('Билеты').pop();
+  assert.deepStrictEqual([row[1], row[2], row[3], row[4], row[5], row[8], row[10], row[11] || ''], [S13, 'на двоих (на 2)', 4500, 'прошёл', 'вход', 'Ксения', 'Ксения', '']);
+  assert(/^[A-Z2-9]{8}$/.test(row[0]) && row[6] instanceof Date && row[7] instanceof Date && row[9] instanceof Date);
+  assert.deepStrictEqual(sheetRows('Билеты · журнал').pop().slice(3, 7), ['door', row[0], S13, 'продан и прошёл']);
+  // тот же номер нажатия (связь оборвалась, нажали ещё раз) — тот же билет; новое нажатие — новый
+  assert.strictEqual(buy({ rid: 'tap-1' }).ticket.code, r.ticket.code);
+  assert.strictEqual(sheetRows('Билеты').length, n + 1);
+  // отмена: билет аннулирован, места и деньги возвращаются
+  assert.strictEqual(api(KSENIA, { action: 'undo' }).result.title, 'Продажа и проход отменены');
+  assert.strictEqual(sheetRows('Билеты').pop()[4], 'аннулирован');
+  const st1 = api(ADMIN, { action: 'stats', show: S13 }).stats;
+  assert.deepStrictEqual([st1.inPersons, st1.soldPersons, st1.cash], [st0.inPersons, st0.soldPersons, st0.cash]);
+  // подарок — в кассу не идёт
+  r = buy({ rid: 'tap-2', gift: true });
+  assert.deepStrictEqual([r.title, r.stats.cash, r.stats.giftPersons], ['🎁 Подарен · проходите', st0.cash, st0.giftPersons + 2]);
+  assert.strictEqual(sheetRows('Билеты').pop()[11], 'да');
+  assert.strictEqual(api(KSENIA, { action: 'undo' }).result.title, 'Подарок и проход отменены');
+  // отказы
+  assert.strictEqual(buy({ rid: 'a', type: 'constructor' }).title, 'Нет такого билета');
+  assert.strictEqual(buy({ rid: 'b', show: '' }).title, 'Выберите показ');
+  S.sheets['Показы'].rows[at][15] = '19.12.2026';
+  assert.deepStrictEqual(show().types, []);
+  assert.strictEqual(buy({ rid: 'c' }).title, 'Продажи закрыты');
+  S.sheets['Показы'].rows[at][15] = '';
+  S.sheets['Показы'].rows[at][12] = old;
+  assert.strictEqual(sheetRows('Билеты').length, n + 2);
+});
+
 ok('админ убирает Ксению — доступ пропадает', () => {
   botMsg(ADMIN, '/team');
   botBtn(ADMIN, 'rm|222');

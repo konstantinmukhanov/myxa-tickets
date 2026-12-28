@@ -100,6 +100,39 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   const doorStats = await page.textContent('#stats');
   await shot('9-door-sold');
   if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
+  // без бумажного билета: по кнопке на каждую цену из «Показов»
+  await page.evaluate(() => { window.__ask = []; window.Telegram.WebApp.showConfirm = (t, cb) => { window.__ask.push(t); cb(true); }; });
+  const doorShow = await page.$eval('#show', (e) => e.value);
+  const showRow = S.sheets['Показы'].rows.find((r) => r && r[0] === doorShow);
+  const kinds = [5, 12, 9, 6].filter((i) => Number(showRow[i]) > 0).length;
+  if ((await page.$$('#quickBtns button')).length !== kinds) throw new Error('кнопок должно быть ' + kinds);
+  const rowsBefore = S.sheets['Билеты'].rows.length;
+  // связь оборвалась после записи: второе нажатие не удваивает
+  let cut = true;
+  const handler = async (r) => {
+    if (cut && (r.request().postData() || '').includes('door_sale')) {
+      cut = false;
+      tk.tkDoPost({ parameter: { tk: 'api' }, postData: { contents: r.request().postData() } });
+      return r.abort();
+    }
+    return r.fallback();
+  };
+  await page.route(api.split('?')[0] + '**', handler);
+  await page.click('#quickBtns button');
+  await page.waitForFunction(() => /Нет связи/.test(document.querySelector('#cT').textContent));
+  await page.click('#quickBtns button:not([disabled])');
+  await page.waitForFunction(() => /Продан · 2.500 дин. · проходите/.test(document.querySelector('#cT').textContent));
+  if (S.sheets['Билеты'].rows.length !== rowsBefore + 1) throw new Error('записалось ' + (S.sheets['Билеты'].rows.length - rowsBefore));
+  if (!/наличными 10 000/.test(await page.textContent('#stats'))) throw new Error('касса после кнопки: ' + await page.textContent('#stats'));
+  const ask = await page.evaluate(() => window.__ask[0]);
+  if (!/^На одного — 2 500 дин. Деньги получены\?\n/.test(ask)) throw new Error('вопрос: ' + ask);
+  await shot('13-door-quick');
+  await page.click('#pGift');
+  if (!/бесплатно/.test(await page.textContent('#quickBtns'))) throw new Error('в подарке — бесплатно');
+  await shot('14-door-quick-gift');
+  await page.click('#quickBtns button');
+  await page.waitForFunction(() => /Подарен · проходите/.test(document.querySelector('#cT').textContent));
+  if (!(await page.$('#pMoney.on'))) throw new Error('после подарка кнопкой — снова «За деньги»');
   console.info('door:', doorText.trim().replace(/\s+/g, ' '), '|', doorStats);
 
   console.info('pass:', okText.trim().replace(/\s+/g, ' '));
