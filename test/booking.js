@@ -73,6 +73,12 @@ ok('настройка: tkSetup + rbSetup — лист «Брони», коло�
   const kbN = lastTo(TK_TOKEN, 'sendMessage', 112).payload.reply_markup.keyboard.flat().map((b) => b.text);
   assert.deepStrictEqual(kbN, ['📋 Показы', '🎫 Брони', '🖨 Выпустить', '📊 Отчёт', '❓ Помощь']);
   botMsg(KSENIA, '/start inv_' + staffInvite('door'));
+  // /version: какой код опубликован — только админу
+  botMsg(KOSTYA, '/version');
+  const ver = lastTo(TK_TOKEN, 'sendMessage', 111).payload.text;
+  assert(/^<b>Опубликованный код<\/b>\nБилеты — версия 2 от \d\d\.\d\d\.\d{4}, \d\d:\d\d\nБронь — версия 2 от /.test(ver) && !ver.includes('⚠️'), ver);
+  botMsg(KSENIA, '/version');
+  assert.strictEqual(lastTo(TK_TOKEN, 'sendMessage', KSENIA.id).payload.text, 'Это для администратора.');
   const url = rbSetup();
   assert(S.sheets['Брони']);
   assert.deepStrictEqual(S.sheets['Брони'].rows[0].slice(0, 3), ['ID', 'Создана', 'Показ']);

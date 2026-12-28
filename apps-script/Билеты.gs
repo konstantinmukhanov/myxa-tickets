@@ -18,6 +18,9 @@
  * Бронь на показы в студии — в «Бронь.gs» (имена rb / RB_); её запросы приходят сюда же с ?tk=rb.
  */
 
+// Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
+const TK_BUILD = 'версия 2 от 28.12.2026, 22:14'; // 91aa2d8c
+
 const TK = {
   SHEET_SHOWS: 'Показы',
   SHEET_TICKETS: 'Билеты',
@@ -1173,6 +1176,8 @@ function tkHandleUpdate_(update) {
       const kb = tkScanKeyboard_();
       return tkSend_(chatId, kb ? 'Сканер билетов:' : '⚠️ Страница сканера ещё не подключена (TK_SCANNER_URL).', kb);
     }
+    case 'version':
+      return tkSend_(chatId, tkIsAdmin_(member) ? tkVersionText_() : 'Это для администратора.');
     case 'shows':
       return tkSend_(chatId, tkShowsText_(member), tkIsAdmin_(member) ? { inline_keyboard: [[{ text: '✅ Проверить показ', callback_data: 'chk' }, { text: '➕ Новый показ', callback_data: 'chkadd' }]] } : null);
     case 'check':
@@ -1214,6 +1219,20 @@ function tkHandleUpdate_(update) {
   }
 }
 
+/** Какой код сейчас опубликован: метка каждого файла. Нет метки — в проекте лежит прежний файл. */
+function tkVersionText_() {
+  const none = 'без метки: в проекте прежний файл';
+  const files = [
+    ['Билеты', TK_BUILD],
+    ['Бронь', typeof RB_BUILD === 'undefined' ? none : RB_BUILD],
+    ['Бот', typeof BOT_BUILD === 'undefined' ? none : BOT_BUILD],
+  ];
+  const nums = files.map(function (f) { return (f[1].match(/^версия (\d+)/) || [])[1]; }).filter(String);
+  const mixed = nums.some(function (n) { return n && n !== nums[0]; });
+  return '<b>Опубликованный код</b>\n' + files.map(function (f) { return f[0] + ' — ' + f[1]; }).join('\n') +
+    (mixed ? '\n⚠️ Файлы от разных версий: проверьте, что вставили.' : '');
+}
+
 function tkHelpText_(m) {
   const admin = tkIsAdmin_(m);
   if (!admin && !tkCanAny_(m, 'scan')) return 'Показы вам пока не назначены. Когда администратор назначит, я напишу сюда.';
@@ -1241,7 +1260,7 @@ function tkHelpText_(m) {
     '🚫 Аннулировать (/void) — потерянный билет\n' +
     '➕ Пригласить (/invite) — ссылка сразу с ролью и показами\n' +
     '✅ Проверить показ (/check, или кнопка в «📋 Показы») — что заполнено и что забыто у нового показа\n' +
-    '👥 Команда (/team) — кто на каких показах, поменять доступ, убрать';
+    '👥 Команда (/team) — кто на каких показах, поменять доступ, убрать\n\n' + tkVersionText_();
 }
 
 function tkShowsText_(member) {
