@@ -109,6 +109,7 @@ msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').po
   const doorText = await page.textContent('#card');
   const doorStats = await page.textContent('#stats');
   await shot('9-door-sold');
+  if (!/Прошло \d+ из \d+ чел\./.test(doorStats)) throw new Error('на входе не видно, сколько ждём: ' + doorStats);
   if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
   // подарок на входе: переключатель возвращается на «За деньги»
   await page.click('#pGift');
