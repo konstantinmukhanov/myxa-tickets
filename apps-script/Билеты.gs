@@ -13,6 +13,9 @@
  * Бронь на показы в студии — в «Бронь.gs» (имена rb / RB_); её запросы приходят сюда же с ?tk=rb.
  */
 
+// Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
+const TK_BUILD = 'версия 1 от 28.12.2026, 22:14'; // 191de2c0
+
 const TK = {
   SHEET_SHOWS: 'Показы',
   SHEET_TICKETS: 'Билеты',
@@ -934,6 +937,8 @@ function tkHandleUpdate_(update) {
       const kb = tkScanKeyboard_();
       return tkSend_(chatId, kb ? 'Сканер билетов:' : '⚠️ Страница сканера ещё не подключена (TK_SCANNER_URL).', kb);
     }
+    case 'version':
+      return tkSend_(chatId, tkIsAdmin_(member) ? tkVersionText_() : 'Это для администратора.');
     case 'shows':
       return tkSend_(chatId, tkShowsText_());
     case 'report':
@@ -971,6 +976,19 @@ function tkHandleUpdate_(update) {
   }
 }
 
+/** Какой код сейчас опубликован: метка каждого файла. Нет метки — в проекте лежит прежний файл. */
+function tkVersionText_() {
+  const none = 'без метки: в проекте прежний файл';
+  const files = [
+    ['Билеты', TK_BUILD],
+    ['Бронь', typeof RB_BUILD === 'undefined' ? none : RB_BUILD],
+  ];
+  const nums = files.map(function (f) { return (f[1].match(/^версия (\d+)/) || [])[1]; }).filter(String);
+  const mixed = nums.some(function (n) { return n && n !== nums[0]; });
+  return '<b>Опубликованный код</b>\n' + files.map(function (f) { return f[0] + ' — ' + f[1]; }).join('\n') +
+    (mixed ? '\n⚠️ Файлы от разных версий: проверьте, что вставили.' : '');
+}
+
 function tkHelpText_(m) {
   let s = '<b>Как работать</b>\nСканер открывает синяя кнопка слева от поля ввода, остальное — на кнопках внизу экрана; команды через «/» тоже работают.\n\n' +
     '📷 Сканер (/scan) — вверху выберите режим:\n' +
@@ -988,7 +1006,7 @@ function tkHelpText_(m) {
       '📊 Отчёт (/report) — наличные: открытые продажи по продавцам и всего; под отчётом — «🔒 Закрыть» продажи по показу\n' +
       '🎫 Брони (/bron) — брони на показы в студии: продано, ждут оплаты, свободно\n' +
       '🚫 Аннулировать (/void) — потерянный билет\n' +
-      '➕ Пригласить (/invite) · 👥 Команда (/team)';
+      '➕ Пригласить (/invite) · 👥 Команда (/team)\n\n' + tkVersionText_();
   }
   return s;
 }
