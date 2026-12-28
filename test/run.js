@@ -471,6 +471,7 @@ ok('продажа на входе кнопкой: без бумажного б�
   assert.deepStrictEqual([row[1], row[2], row[3], row[4], row[5], row[8], row[10], row[11] || ''], [S13, 'на двоих (на 2)', 4500, 'прошёл', 'вход', 'Ксения', 'Ксения', '']);
   assert(/^[A-Z2-9]{8}$/.test(row[0]) && row[6] instanceof Date && row[7] instanceof Date && row[9] instanceof Date);
   assert.deepStrictEqual(sheetRows('Билеты · журнал').pop().slice(3, 7), ['door', row[0], S13, 'продан и прошёл']);
+  assert.strictEqual(r.stats.doorCash, st0.doorCash + 4500); // деньги на входе — отдельно от общего сбора
   // тот же номер нажатия (связь оборвалась, нажали ещё раз) — тот же билет; новое нажатие — новый
   assert.strictEqual(buy({ rid: 'tap-1' }).ticket.code, r.ticket.code);
   assert.strictEqual(sheetRows('Билеты').length, n + 1);

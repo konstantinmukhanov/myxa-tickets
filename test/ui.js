@@ -91,7 +91,7 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
 
   // продажа на входе: один скан — продан и прошёл
   await page.click('#mDoor');
-  await page.waitForFunction(() => /наличными/.test(document.querySelector('#stats').textContent));
+  await page.waitForFunction(() => /Наличными на входе/.test(document.querySelector('#stats').textContent));
   await shot('8-door-start');
   await page.evaluate((c) => window.__next.push('MYXA-' + c), codes[4]);
   await page.click('#scan');
@@ -100,7 +100,7 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   const doorStats = await page.textContent('#stats');
   await shot('9-door-sold');
   if (!/Прошло \d+ из \d+ чел\./.test(doorStats)) throw new Error('на входе не видно, сколько ждём: ' + doorStats);
-  if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
+  if (!/Общий сбор 7 500 дин\.Наличными на входе 2 500 дин\.$/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
   // без бумажного билета: по кнопке на каждую цену из «Показов»
   await page.evaluate(() => { window.__ask = []; window.Telegram.WebApp.showConfirm = (t, cb) => { window.__ask.push(t); cb(true); }; });
   const doorShow = await page.$eval('#show', (e) => e.value);
@@ -124,7 +124,7 @@ const codes = S.sheets['Билеты'].rows.slice(1).map((r) => r[0]);
   await page.click('#quickBtns button:not([disabled])');
   await page.waitForFunction(() => /Продан · 2.500 дин. · проходите/.test(document.querySelector('#cT').textContent));
   if (S.sheets['Билеты'].rows.length !== rowsBefore + 1) throw new Error('записалось ' + (S.sheets['Билеты'].rows.length - rowsBefore));
-  if (!/наличными 10 000/.test(await page.textContent('#stats'))) throw new Error('касса после кнопки: ' + await page.textContent('#stats'));
+  if (!/Общий сбор 10 000 дин\.Наличными на входе 5 000 дин\.$/.test(await page.textContent('#stats'))) throw new Error('касса после кнопки: ' + await page.textContent('#stats'));
   const ask = await page.evaluate(() => window.__ask[0]);
   if (!/^На одного — 2 500 дин. Деньги получены\?\n/.test(ask)) throw new Error('вопрос: ' + ask);
   await shot('13-door-quick');
