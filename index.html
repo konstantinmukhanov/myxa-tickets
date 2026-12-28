@@ -213,7 +213,8 @@
         $('stats').innerHTML = 'Прошло <b>' + st.inPersons + '</b> из <b>' + st.soldPersons + '</b> мест по билетам' + gifts +
           (st.cap ? ' · зал ' + st.cap : '');
       } else if (mode === 'door') {
-        $('stats').innerHTML = 'Прошло <b>' + st.inPersons + '</b> из <b>' + st.soldPersons + '</b> чел. · ' + (st.own ? 'у вас наличными' : 'наличными') + ' <b>' + String(st.cash).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + '</b> дин.';
+        $('stats').innerHTML = 'Прошло <b>' + st.inPersons + '</b> из <b>' + st.soldPersons + '</b> чел.<br>' + (st.own ? 'У вас наличными' : 'Общий сбор') + ' <b>' + money(st.cash) + '</b>' +
+          (st.own || st.doorCash == null ? '' : '<br>Наличными на входе <b>' + money(st.doorCash) + '</b>');
       } else {
         $('stats').innerHTML = 'На этот показ занято <b>' + st.soldPersons + '</b>' + (st.cap ? ' из ' + st.cap : '') + ' мест' + gifts;
       }

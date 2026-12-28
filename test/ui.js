@@ -101,7 +101,7 @@ msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').po
 
   // продажа на входе: один скан — продан и прошёл
   await page.click('#mDoor');
-  await page.waitForFunction(() => /наличными/.test(document.querySelector('#stats').textContent));
+  await page.waitForFunction(() => /Наличными на входе/.test(document.querySelector('#stats').textContent));
   await shot('8-door-start');
   await page.evaluate((c) => window.__next.push('MYXA-' + c), codes[4]);
   await page.click('#scan');
@@ -110,7 +110,7 @@ msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').po
   const doorStats = await page.textContent('#stats');
   await shot('9-door-sold');
   if (!/Прошло \d+ из \d+ чел\./.test(doorStats)) throw new Error('на входе не видно, сколько ждём: ' + doorStats);
-  if (!/наличными 7 500/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
+  if (!/Общий сбор 7 500 дин\.Наличными на входе 2 500 дин\.$/.test(doorStats)) throw new Error('касса на входе: ' + doorStats);
   // подарок на входе: переключатель возвращается на «За деньги»
   await page.click('#pGift');
   await shot('10-door-gift');
@@ -118,7 +118,7 @@ msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').po
   await page.click('#go');
   await page.waitForFunction(() => /Подарен · проходите/.test(document.querySelector('#cT').textContent));
   if (!(await page.$('#pMoney.on'))) throw new Error('после подарка — снова «За деньги»');
-  if (!/наличными 7 500/.test(await page.textContent('#stats'))) throw new Error('подарок не должен попасть в кассу');
+  if (!/Общий сбор 7 500 дин\.Наличными на входе 2 500 дин\.$/.test(await page.textContent('#stats'))) throw new Error('подарок не должен попасть в кассу');
   await shot('11-door-gifted');
   // без бумажного билета: по кнопке на каждую цену из «Показов»
   await page.evaluate(() => { window.__ask = []; window.Telegram.WebApp.showConfirm = (t, cb) => { window.__ask.push(t); cb(true); }; });
@@ -143,7 +143,7 @@ msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').po
   await page.click('#quickBtns button:not([disabled])');
   await page.waitForFunction(() => /Продан · 2.500 дин. · проходите/.test(document.querySelector('#cT').textContent));
   if (S.sheets['Билеты'].rows.length !== rowsBefore + 1) throw new Error('записалось ' + (S.sheets['Билеты'].rows.length - rowsBefore));
-  if (!/наличными 10 000/.test(await page.textContent('#stats'))) throw new Error('касса после кнопки: ' + await page.textContent('#stats'));
+  if (!/Общий сбор 10 000 дин\.Наличными на входе 5 000 дин\.$/.test(await page.textContent('#stats'))) throw new Error('касса после кнопки: ' + await page.textContent('#stats'));
   const ask = await page.evaluate(() => window.__ask[0]);
   if (!/^На одного — 2 500 дин. Деньги получены\?\n/.test(ask)) throw new Error('вопрос: ' + ask);
   await shot('13-door-quick');
@@ -160,7 +160,7 @@ msg(PETYA, '/start inv_' + S.tg.filter((c) => c.method === 'editMessageText').po
   if (await p2.isVisible('#mSell') || await p2.isVisible('#mGift')) throw new Error('контролёру не нужны «Продажа» и «Подарок»');
   if ((await p2.$$('#show option')).length !== 1) throw new Error('у контролёра один показ');
   await p2.click('#mDoor');
-  await p2.waitForFunction(() => /у вас наличными 0/.test(document.querySelector('#stats').textContent));
+  await p2.waitForFunction(() => /У вас наличными 0 дин\.$/.test(document.querySelector('#stats').textContent));
   if (await p2.isVisible('#pay')) throw new Error('контролёр не дарит');
   if (!(await p2.isVisible('#quickBtns button'))) throw new Error('контролёр продаёт на входе и кнопкой');
   await p2.screenshot({ path: path.join(__dirname, 'shots', '12-controller.png') });

@@ -627,7 +627,7 @@ function tkPersons_(typeLabel) {
 function tkStats_(showCode) {
   const sh = tkSheet_(TK.SHEET_TICKETS);
   const last = sh.getLastRow();
-  const st = { created: 0, byType: {}, soldTickets: 0, soldPersons: 0, giftTickets: 0, giftPersons: 0, donateTickets: 0, donatePersons: 0, inPersons: 0, cash: 0, bySeller: {}, byGiver: {} };
+  const st = { created: 0, byType: {}, soldTickets: 0, soldPersons: 0, giftTickets: 0, giftPersons: 0, donateTickets: 0, donatePersons: 0, inPersons: 0, cash: 0, doorCash: 0, bySeller: {}, byGiver: {} };
   if (last < 2) return st;
   const c = String(showCode).toUpperCase();
   sh.getRange(2, 1, last - 1, TK.TICKETS_HEADERS.length).getValues().forEach(function (r) {
@@ -655,12 +655,18 @@ function tkStats_(showCode) {
         st.soldPersons += p;
         st.byType[r[TK_T.type]] = (st.byType[r[TK_T.type]] || 0) + 1;
         st.cash += price;
+        if (status === TK.STATUS.IN && tkSameTime_(r[TK_T.sold], r[TK_T.inAt])) st.doorCash += price;
         st.bySeller[who] = (st.bySeller[who] || 0) + price;
       }
       if (status === TK.STATUS.IN) st.inPersons += p;
     }
   });
   return st;
+}
+
+/** Продан на входе: «Продан» и «Прошёл» записаны одним действием, время совпадает. */
+function tkSameTime_(a, b) {
+  return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
 }
 
 function tkLog_(member, mode, code, show, result, details) {
@@ -889,7 +895,7 @@ function tkStatsBrief_(showCode, show, member) {
   // soldPersons — все занятые места (проданные и подаренные), giftPersons — из них подаренные
   return {
     soldPersons: st.soldPersons + st.giftPersons, giftPersons: st.giftPersons, inPersons: st.inPersons, cap: show ? show.cap : 0,
-    cash: own ? st.bySeller[member.name] || 0 : st.cash, own: own,
+    cash: own ? st.bySeller[member.name] || 0 : st.cash, doorCash: own ? undefined : st.doorCash, own: own,
   };
 }
 
