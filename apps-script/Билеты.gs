@@ -43,6 +43,7 @@ const TK = {
   INVITE_HOURS: 48,
   INITDATA_MAX_AGE_H: 24,
   MAX_BATCH: 300,
+  DOOR_BATCH: 'вход', // «Партия» у билетов, проданных на входе кнопкой, без бумажного
   QR_URL: 'https://quickchart.io/qr?size=600&margin=1&ecLevel=M&text=',
   FOLDER_NAME: 'MYXA · билеты',
   STATUS: { NEW: 'создан', SOLD: 'продан', IN: 'прошёл', VOID: 'аннулирован' },
@@ -604,6 +605,7 @@ function tkFindTicket_(code) {
     code: String(v[TK_T.code]),
     show: String(v[TK_T.show]),
     type: String(v[TK_T.type]),
+    batch: String(v[TK_T.batch]),
     price: Number(v[TK_T.price]) || 0,
     status: String(v[TK_T.status]),
     sold: v[TK_T.sold],
@@ -818,6 +820,59 @@ function tkScan_(member, mode, showCode, rawText) {
   }
 }
 
+/** Виды билетов, которые можно продать на входе кнопкой: у которых в «Показах» есть цена. Продажи закрыты — ни одного. */
+function tkDoorTypes_(show) {
+  if (show.closed) return [];
+  return Object.keys(TK_TYPES).filter(function (k) { return show[TK_TYPES[k].price] > 0; })
+    .map(function (k) { return { key: k, persons: TK_TYPES[k].persons, price: show[TK_TYPES[k].price] }; });
+}
+
+/**
+ * Продажа на входе без бумажного билета: строка в «Билетах» появляется сразу проданной (или подаренной) и прошедшей.
+ * req: { show, type, gift, rid }. rid — номер нажатия: повтор после обрыва связи не запишет билет второй раз.
+ */
+function tkDoorSale_(member, req) {
+  const type = Object.prototype.hasOwnProperty.call(TK_TYPES, req.type) ? TK_TYPES[req.type] : null;
+  const gift = req.gift === true;
+  const rid = String(req.rid || '').replace(/[^\w-]/g, '').slice(0, 40);
+  const lock = tkLock_();
+  if (!lock.tryLock(15000)) return { level: 'err', title: 'Таблица занята', sub: 'Попробуйте ещё раз через пару секунд.' };
+  try {
+    const cache = CacheService.getScriptCache();
+    const ck = 'tk_door_' + member.id + '_' + rid;
+    const done = rid ? cache.get(ck) : null;
+    if (done) return JSON.parse(done);
+    const show = tkShow_(req.show);
+    if (!show) return { level: 'warn', title: 'Выберите показ', sub: 'Сверху выберите показ, на который пускаете.' };
+    const label = tkShowLabel_(show);
+    if (!tkCan_(member, 'scan', show)) return { level: 'err', title: 'Это не ваш показ', sub: label + '. Доступ назначает администратор.' };
+    if (gift && !tkCan_(member, 'gift', show)) return { level: 'err', title: 'Дарить билеты нельзя', sub: 'Вы контролёр на этом показе.' };
+    if (show.closed) return { level: 'err', title: 'Продажи закрыты', sub: label + ' — продавать на этот показ нельзя.' };
+    const price = type ? show[type.price] : 0;
+    if (!(price > 0)) return { level: 'err', title: 'Нет такого билета', sub: 'В «Показах» у него нет цены. Откройте сканер заново.' };
+    let code = tkRandomCode_();
+    while (tkFindTicket_(code)) code = tkRandomCode_();
+    const info = { code: tkPretty_(code), show: label, type: type.label, persons: type.persons };
+    const full = tkSeatsCheck_(member, show, info, 'door');
+    if (full.stop) { delete full.stop.ticket; return full.stop; }
+    const note = full.note;
+    const now = new Date();
+    const sh = tkSheet_(TK.SHEET_TICKETS);
+    const row = [code, show.code, type.label, price, TK.STATUS.IN, TK.DOOR_BATCH, now, now, member.name, now, member.name, gift ? 'да' : ''];
+    sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+    tkLog_(member, 'door', code, show.code, gift ? 'подарен и прошёл' : 'продан и прошёл',
+      (gift ? 'бесплатно' : price + ' дин.') + ', ' + type.persons + ' чел., без бумажного билета');
+    const res = {
+      level: 'ok', title: (gift ? '🎁 Подарен' : 'Продан · ' + tkMoney_(price) + ' дин.') + ' · проходите',
+      sub: label + ' · ' + type.persons + ' чел.' + note, ticket: info, stats: tkStatsBrief_(show.code, show, member),
+    };
+    if (rid) cache.put(ck, JSON.stringify(res), 3600);
+    return res;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** Хватает ли мест на этот билет. Возвращает { stop } — отказ, или { note } — приписку для админа, который продаёт сверх мест. */
 function tkSeatsCheck_(member, show, info, mode) {
   const left = tkSeatsLeft_(show);
@@ -862,8 +917,12 @@ function tkUndo_(member) {
       if (!t) break;
       const sh = tkSheet_(TK.SHEET_TICKETS);
       if (/ и прошёл$/.test(result) && t.status === TK.STATUS.IN) {
-        sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.NEW);
-        sh.getRange(t.row, TK_T.sold + 1, 1, 5).setValues([['', '', '', '', '']]);
+        if (t.batch === TK.DOOR_BATCH) {
+          sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.VOID); // бумажного билета нет — продавать снова нечего
+        } else {
+          sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.NEW);
+          sh.getRange(t.row, TK_T.sold + 1, 1, 5).setValues([['', '', '', '', '']]);
+        }
       } else if (result === 'прошёл' && t.status === TK.STATUS.IN) {
         sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
         sh.getRange(t.row, TK_T.inAt + 1, 1, 2).setValues([['', '']]);
@@ -911,6 +970,8 @@ function tkApi_(e) {
         return tkJson_({ ok: true, me: { name: member.name, role: tkRoleLabel_(member) }, shows: tkApiShows_(member, 1), today: tkToday_() });
       case 'scan':
         return tkJson_({ ok: true, result: tkScan_(member, ['check', 'gift', 'door', 'doorgift'].indexOf(req.mode) >= 0 ? req.mode : 'sell',req.show || '', req.code) });
+      case 'door_sale':
+        return tkJson_({ ok: true, result: tkDoorSale_(member, req) });
       case 'undo':
         return tkJson_({ ok: true, result: tkUndo_(member) });
       case 'stats': {
@@ -934,6 +995,7 @@ function tkApiShows_(member, back) {
       return {
         code: s.code, label: tkShowLabel_(s) + (s.closed ? ' · 🔒' : ''), day: tkShowDay_(s), cap: s.cap, closed: s.closed,
         role: tkRoleAt_(member, s), sell: tkCan_(member, 'sell', s), gift: tkCan_(member, 'gift', s),
+        types: tkDoorTypes_(s),
       };
     })
     .filter(function (s) { return !s.day || s.day >= from; })
