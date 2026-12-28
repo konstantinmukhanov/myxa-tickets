@@ -116,7 +116,7 @@ ok('админ приглашает Ксению сотрудником', () => 
   const k = sheetRows('Билеты · команда').find((r) => r[0] === '222');
   assert.strictEqual(k[3], 'сотрудник');
   const kb = lastTg('sendMessage').payload.reply_markup.keyboard.flat().map((b) => b.text);
-  assert.deepStrictEqual(kb, ['📷 Сканер', '📋 Показы', '❓ Помощь'], 'у сотрудника только свои кнопки');
+  assert.deepStrictEqual(kb, ['📋 Показы', '❓ Помощь'], 'у сотрудника только свои кнопки');
 });
 
 ok('кнопки меню работают как команды', () => {

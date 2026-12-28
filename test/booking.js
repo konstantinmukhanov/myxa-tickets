@@ -69,7 +69,7 @@ ok('настройка: tkSetup + rbSetup — лист «Брони», коло�
   };
   botMsg(NASTYA, '/start inv_' + staffInvite()); // Настя — сотрудник, но брони ведёт: её контакт дают зрителям
   const kbN = lastTo(TK_TOKEN, 'sendMessage', 112).payload.reply_markup.keyboard.flat().map((b) => b.text);
-  assert.deepStrictEqual(kbN, ['📷 Сканер', '📋 Показы', '🎫 Брони', '❓ Помощь']);
+  assert.deepStrictEqual(kbN, ['📋 Показы', '🎫 Брони', '❓ Помощь']);
   botMsg(KSENIA, '/start inv_' + staffInvite());
   const url = rbSetup();
   assert(S.sheets['Брони']);
