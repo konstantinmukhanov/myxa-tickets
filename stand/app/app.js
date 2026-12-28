@@ -508,12 +508,14 @@
       }).join('')) +
       (b.ready && !b.past ? '<div>Покажите QR на входе. Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.</div>' : '') +
       ((b.ready || b.wait) && !b.past ? '<div class="sub">' + esc(b.addr) + ' · <a href="' + esc(b.map) + '" target="_blank" rel="noopener">на карте</a></div>' : '') +
+      (typeof r.remind === 'boolean' ? '<div id="remind"><div id="mRemText"></div><button class="link" id="mRem" type="button"></button></div>' : '') +
       '<div class="err hidden" id="mErr" role="alert"></div><div class="row">' +
       (b.canCancel ? '<button class="btn ghost" id="mCancel" type="button">' + (donate ? 'Не приду' : 'Отменить бронь') + '</button>' : '') +
       '<button class="btn ghost" id="mList" type="button">К афише</button></div>';
     paintCards($('my'));
     screen('my');
     $('mList').onclick = function () { history.replaceState(null, '', myUrl('').replace(/[?&]my=$/, '')); load(); };
+    if (typeof r.remind === 'boolean') remindRow(r.remind, key);
     if (b.canCancel) $('mCancel').onclick = function () {
       var btn = this;
       sure(btn, 'Отменить?', donate ? 'Да, не приду: отдать место' : 'Да, отменить бронь', function () {
@@ -524,6 +526,24 @@
         }).catch(function (e) { btn.disabled = false; err('mErr', noNet(e)); });
       });
     };
+  }
+
+  /** Напоминания на email: включены или нет, и переключатель. Действует на все брони с этим адресом. */
+  function remindRow(on, key) {
+    $('mRemText').textContent = on ? 'Напоминания на email включены: о сроке выкупа и за сутки до спектакля.'
+      : 'Напоминания на email выключены. Билеты и письма об отмене придут всё равно.';
+    var btn = $('mRem');
+    btn.textContent = on ? 'Не присылать напоминания' : 'Включить напоминания';
+    btn.disabled = false;
+    btn.onclick = function () {
+      btn.disabled = true;
+      err('mErr', '');
+      call({ action: 'view_remind', key: key, on: !on }).then(function (x) {
+        if (!x.ok) { btn.disabled = false; return err('mErr', x.message || 'Не получилось сохранить.'); }
+        remindRow(x.remind, key);
+      }).catch(function (e) { btn.disabled = false; err('mErr', noNet(e)); });
+    };
+    if (location.hash === '#remind') $('remind').scrollIntoView({ block: 'center' }); // пришли по ссылке внизу письма
   }
 
   /* ---------- нажатия ---------- */
