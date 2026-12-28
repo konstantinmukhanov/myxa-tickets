@@ -30,7 +30,6 @@ const RB = {
   HOLD_H: 24,               // на выкуп — сутки…
   PAY_BEFORE_START_H: 2,    // …но не позже чем за 2 часа до начала
   REMIND_BEFORE_DEADLINE_H: 3,
-  MUTED: 'Напоминания у вас выключены. Включить — /start.', // вместо обещания напомнить тем, кто нажал /stop
   REMIND_BEFORE_START_H: 24, // напоминание о спектакле — за сутки до начала
   MAX_SEATS: 6,
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
@@ -422,6 +421,8 @@ function rbApi_(e) {
         return tkJson_(rbView_(String(req.key || '')));
       case 'view_cancel':
         return tkJson_(rbViewCancel_(String(req.key || '')));
+      case 'view_remind':
+        return tkJson_(rbViewRemind_(String(req.key || ''), req.on === true));
       default:
     }
     const user = tkVerifyInitData_(req.initData, 'BOT_TOKEN');
@@ -1000,9 +1001,14 @@ function rbSummaryText_(member) {
 
 /* ===================== Таймер: сроки и напоминания ===================== */
 
-/** Кто выключил напоминания командой /stop: { chat_id: true }. Лист ведёт «Бот.gs». */
+/**
+ * Кто выключил напоминания: { chat_id: true } — командой /stop («Бот.gs»), { 'email:…': true } — на странице «Моя бронь».
+ * Адрес почты в листе не хранится, только его отпечаток: бронь с адресом стирается через месяц, а выбор зрителя остаётся.
+ */
+const RB_SUBS = { SHEET: 'Бот · подписчики', HEAD: ['chat_id', 'ник', 'телефон', 'имя', 'подключился', 'активен'] };
+
 function rbMutedChats_() {
-  const sh = SpreadsheetApp.getActive().getSheetByName('Бот · подписчики');
+  const sh = SpreadsheetApp.getActive().getSheetByName(RB_SUBS.SHEET);
   const out = {};
   if (!sh || sh.getLastRow() < 2) return out;
   sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().forEach(function (r) {
@@ -1011,8 +1017,53 @@ function rbMutedChats_() {
   return out;
 }
 
-function rbMuted_(b) {
-  return b.channel !== 'email' && !!rbMutedChats_()[b.chat];
+function rbMuteKey_(b) {
+  if (b.channel !== 'email') return String(b.chat || '');
+  if (!b.email) return '';
+  const props = PropertiesService.getScriptProperties();
+  let salt = props.getProperty('RB_MUTE_SALT');
+  if (!salt) { salt = Utilities.getUuid(); props.setProperty('RB_MUTE_SALT', salt); }
+  return 'email:' + Utilities.computeHmacSha256Signature(Utilities.newBlob(b.email).getBytes(), Utilities.newBlob(salt).getBytes()).slice(0, 12).map(function (x) {
+    return ('0' + (x & 255).toString(16)).slice(-2);
+  }).join('');
+}
+
+function rbMuted_(b, chats) {
+  const k = rbMuteKey_(b);
+  return !!k && !!(chats || rbMutedChats_())[k];
+}
+
+/** Вместо обещания напомнить — тем, у кого напоминания выключены. */
+function rbMutedText_(b) {
+  return 'Напоминания у вас выключены. Включить' + (b.channel === 'email' ? ' можно по ссылке внизу письма.' : ' — /start.');
+}
+
+/** Страница «Моя бронь»: включить или выключить напоминания на этот адрес. */
+function rbViewRemind_(key, on) {
+  const b = rbByKey_(key);
+  if (!b || !b.email) return { ok: false, error: 'not_found', message: 'Бронь не найдена: возможно, спектакль давно прошёл.' };
+  const k = rbMuteKey_(b);
+  const lock = tkLock_();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy', message: 'Много запросов одновременно. Попробуйте ещё раз.' };
+  try {
+    const ss = SpreadsheetApp.getActive();
+    let sh = ss.getSheetByName(RB_SUBS.SHEET);
+    if (!sh) {
+      sh = ss.insertSheet(RB_SUBS.SHEET);
+      sh.getRange(1, 1, 1, RB_SUBS.HEAD.length).setValues([RB_SUBS.HEAD]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+    const n = sh.getLastRow() - 1;
+    const i = n < 1 ? -1 : sh.getRange(2, 1, n, 1).getValues().findIndex(function (r) { return String(r[0]) === k; });
+    if (i >= 0) sh.getRange(i + 2, 6).setValue(on ? 'да' : 'нет');
+    else if (!on) {
+      sh.getRange(sh.getLastRow() + 1, 1, 1, RB_SUBS.HEAD.length).setNumberFormat('@')
+        .setValues([[k, '', '', '(по почте)', Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'dd.MM.yyyy HH:mm'), 'нет']]);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, remind: on };
 }
 
 /** Раз в 10 минут: снимает просроченные брони, напоминает о сроке и накануне спектакля, а наутро после показа — закрыть продажи. */
@@ -1026,9 +1077,8 @@ function rbTick() {
     const now = rbNowMs_();
     let mutedChats = null;
     const muted = function (b) { // напоминания выключены: отметку не ставим — включит снова, и напоминание придёт
-      if (b.channel === 'email') return false;
       if (!mutedChats) mutedChats = rbMutedChats_();
-      return !!mutedChats[b.chat];
+      return rbMuted_(b, mutedChats);
     };
     const showsCache = {};
     const getShow = function (code) {
@@ -1266,7 +1316,12 @@ function rbLetter_(b, kind, html, show) {
     '<div style="padding:18px 16px 10px">' +
     '<div>' + html.replace(/\n/g, '<br>') + '</div>' +
     (buttons ? '<div style="margin-top:20px">' + buttons + '</div>' : '') +
-    '</div></div></div>';
+    '</div></div>' +
+    // под рамкой, мелко: выключить или включить напоминания — на странице брони
+    (b && b.key && b.email && kind !== 'cancelled' && kind !== 'expired'
+      ? '<div style="max-width:520px;margin:10px auto 0;font-size:13px;line-height:1.4"><a href="' + rbMyUrl_(b) + '#remind" style="color:#666666">' +
+        (rbMuted_(b) ? 'Включить напоминания' : 'Не присылать напоминания') + '</a></div>' : '') +
+    '</div>';
 }
 
 /** «  Anna@Mail.RU » → «anna@mail.ru»; '' — не похоже на адрес. */
@@ -1378,6 +1433,7 @@ function rbView_(key) {
       }) : [],
     },
     contact: rbBuyout_(show),
+    remind: b.email ? !rbMuted_(b) : undefined, // адрес уже стёрт — переключать нечего
   };
 }
 
@@ -1473,7 +1529,7 @@ function rbTextGoing_(b, show, start) {
     'Мест: <b>' + b.seats + '</b>. Вход за донат: сумму выбираете сами.\n' +
     (b.channel === 'email' ? 'Ниже ваш билет, один на всех. Покажите QR на входе.' : 'Билет с QR, один на всех, придёт следующим сообщением. Покажите его на входе.') +
     '\n\nАдрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
-    (late ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.' : rbMuted_(b) ? RB.MUTED : 'За сутки до начала пришлём напоминание.') +
+    (late ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.' : rbMuted_(b) ? rbMutedText_(b) : 'За сутки до начала пришлём напоминание.') +
     '\n\nЕсли планы изменятся, отмените, пожалуйста, запись — место достанется другим.';
 }
 
@@ -1497,7 +1553,7 @@ function rbTextMine_(list) {
     (waiting.length
       ? 'Чтобы выкупить билеты наличными, ' + (waiting.length === 1 ? rbAsk_(waiting[0].b, ' — договоримся о встрече') : 'напишите нам — кнопки ниже.') + rbNoNickNote_(waiting[0].b)
       : rbMuted_(list[0].b) ? '' : 'Накануне спектакля пришлю напоминание с адресом.') +
-    (rbMuted_(list[0].b) ? (waiting.length ? '\n\n' : '') + RB.MUTED : '');
+    (rbMuted_(list[0].b) ? (waiting.length ? '\n\n' : '') + rbMutedText_(list[0].b) : '');
 }
 
 function rbTextDeadline_(b, show, start) {
@@ -1512,7 +1568,7 @@ function rbTextPaid_(b, show, start, late) {
     'Ниже ваши билеты — покажите QR на входе.\n\nАдрес: ' + tkEsc_(rbAddress_(show)) + '.\n\n' +
     (late
       ? 'Приходите за 10–15 минут до начала: после начала спектакля мы уже не сможем вас впустить.'
-      : rbMuted_(b) ? RB.MUTED : 'Накануне пришлём напоминание.');
+      : rbMuted_(b) ? rbMutedText_(b) : 'Накануне пришлём напоминание.');
 }
 
 function rbTextExpired_(b, show, start) {

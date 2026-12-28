@@ -332,6 +332,43 @@ ok('email: выкуп отметили — письмо с билетами и Q
   assert.strictEqual(rb(null, { action: 'view_cancel', key }).error, 'state');
 });
 
+ok('email: напоминания выключаются по ссылке из письма и включаются обратно; билеты и отмена приходят', () => {
+  const sheet = () => (S.sheets['Бот · подписчики'] ? rows('Бот · подписчики').filter((r) => String(r[0]).startsWith('email:')) : []);
+  const b = rbBooking_(rows('Брони').find((r) => r[26] === key)[0]);
+  const show = tkShow_(b.show);
+  const start = rbStart_(show);
+  const last = S.mails[S.mails.length - 1];
+  assert(last.htmlBody.includes('afisha/?my=' + key + '#remind') && last.htmlBody.includes('Не присылать напоминания'), 'ссылка внизу письма');
+  assert(!rbLetter_(b, 'cancelled', 'x', show).includes('#remind') && !rbLetter_(null, 'code', 'x').includes('#remind'), 'в письмах об отмене и с кодом её нет');
+  assert.strictEqual(rb(null, { action: 'view', key }).remind, true);
+  assert.strictEqual(rb(null, { action: 'view_remind', key: 'A'.repeat(24), on: false }).error, 'not_found');
+  assert.deepStrictEqual(sheet(), []);
+  assert.deepStrictEqual(rb(null, { action: 'view_remind', key, on: false }), { ok: true, remind: false });
+  rb(null, { action: 'view_remind', key, on: false });
+  assert.strictEqual(sheet().length, 1, 'одна строка на адрес');
+  assert(!JSON.stringify(sheet()).includes('maria') && sheet()[0][5] === 'нет', 'самого адреса в листе нет');
+  assert.strictEqual(rb(null, { action: 'view', key }).remind, false);
+  const t = rbTextPaid_(b, show, start, false);
+  assert(t.includes('Напоминания у вас выключены. Включить можно по ссылке внизу письма.') && !t.includes('Накануне пришлём'), t);
+  assert(rbLetter_(b, 'tickets', t, show).includes('Включить напоминания'));
+  assert(!rbMuted_(Object.assign({}, b, { email: 'other@example.com' })) && !rbMuted_(Object.assign({}, b, { email: '' })), 'другие адреса не задеты');
+  // за сутки: письма нет и отметки нет; включил — придёт
+  const back = NOW;
+  NOW = start.getTime() - 23 * 3600e3;
+  const n = S.mails.length;
+  const reminders = () => S.mails.slice(n).filter((m) => m.to === 'maria@example.com' && m.subject.startsWith('Скоро спектакль'));
+  rbTick();
+  assert.strictEqual(reminders().length, 0);
+  assert(!rbBooking_(b.id).remDay);
+  assert.deepStrictEqual(rb(null, { action: 'view_remind', key, on: true }), { ok: true, remind: true });
+  assert.strictEqual(sheet().length, 1);
+  rbTick();
+  rbTick();
+  assert.strictEqual(reminders().length, 1);
+  assert(reminders()[0].htmlBody.includes('Не присылать напоминания'));
+  NOW = back;
+});
+
 let dkey;
 ok('email + донат: одно письмо сразу с билетом, отмена по личной ссылке', () => {
   const body = { email: 'oleg@example.com', name: 'Олег', show: 'D-2001-18', seats: 2 };

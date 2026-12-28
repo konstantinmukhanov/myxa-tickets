@@ -58,7 +58,7 @@ a { color: var(--ink); }
 .btn.blob:active::before { transform: scale(.95); }
 @media (prefers-reduced-motion: reduce) { .btn.blob::before { transition: none; } }
 .btn.ghost:hover { background: #ededed; }
-.btn:focus-visible, input:focus-visible, .step button:focus-visible, .back:focus-visible { outline: 3px solid #6b6b6b; outline-offset: 2px; }
+.btn:focus-visible, input:focus-visible, .step button:focus-visible, .back:focus-visible, .link:focus-visible { outline: 3px solid #6b6b6b; outline-offset: 2px; }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.long { justify-self: center; margin: 10px 0; padding: 14px 12px; font-size: 18px; } /* мазок — по длине надписи */
 .prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); padding: 0 0 1px 1px; text-align: center; }
@@ -88,6 +88,9 @@ input { width: 100%; font: 16px var(--body); padding: 12px; border-radius: 0; bo
 .done { text-align: center; padding: 24px 16px; }
 .done .row { justify-content: center; }
 .msg { text-align: center; color: var(--muted); padding: 30px 10px; }
+.link { background: none; border: 0; color: var(--ink); font: 700 15px/1.3 var(--body); padding: 12px 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link:disabled { color: var(--muted); }
+#remind { font-size: 14px; color: var(--muted); }
 .back { background: none; border: 0; color: var(--ink); font: 700 15px/1 var(--body); padding: 8px 0; cursor: pointer; justify-self: start; }
 .qr { display: grid; justify-items: center; gap: 6px; background: #fff; border: 1px solid var(--ink); padding: 16px; }
 .qr img { width: min(240px, 100%); height: auto; aspect-ratio: 1; }

@@ -229,6 +229,24 @@ const bookings = () => S.sheets['Брони'].rows.slice(1).filter((r) => r && r
   check(await p.$('#my .qr img') && !(await p.$('#mCancel')), 'билет с QR, отменить выкупленную нельзя');
   await shot(p, 's7-my-ticket');
 
+  // напоминания: по ссылке внизу письма, выключить и включить обратно
+  const rem = S.mails[S.mails.length - 1].htmlBody.match(/href="([^"]*#remind)"/)[1];
+  await p.goto(rem.replace('https://konstantinmukhanov.github.io/myxa-tickets/', 'https://pages.test/'));
+  await p.reload();
+  await p.waitForSelector('#mRem');
+  check(await p.evaluate(() => { const r = document.getElementById('mRem').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), 'переключатель сразу на экране');
+  check(await p.textContent('#mRem') === 'Не присылать напоминания', 'напоминания включены');
+  await shot(p, 's9-remind-on');
+  await p.click('#mRem');
+  await p.waitForFunction(() => document.getElementById('mRem').textContent === 'Включить напоминания' && !document.getElementById('mRem').disabled);
+  check(/выключены/.test(await p.textContent('#mRemText')), 'выключены');
+  await shot(p, 's9-remind-off');
+  await p.reload();
+  await p.waitForSelector('#mRem');
+  check(await p.textContent('#mRem') === 'Включить напоминания', 'выбор сохранился');
+  await p.click('#mRem');
+  await p.waitForFunction(() => document.getElementById('mRem').textContent === 'Не присылать напоминания');
+
   // запись за донат по email и отмена по ссылке
   await p.click('#mList');
   await p.waitForSelector('#list:not(.hidden)');
