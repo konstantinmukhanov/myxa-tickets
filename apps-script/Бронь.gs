@@ -932,7 +932,7 @@ function rbSendTickets_(job) {
     tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(b.name) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
   } else {
-    const sent = (fresh.gift ? '🎁 Билеты отправлены (подарок): ' : '🎟 Билеты отправлены (выкуп): ') + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.';
+    const sent = (fresh.gift ? '🎁 Билеты отправлены (подарок): ' : '🎟 Билеты отправлены на сумму ' + tkMoney_(fresh.sum) + ' дин. · ') + tkEsc_(b.name) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.';
     tkSend_(job.chatId, sent +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
     // о выкупе и подарке узнают все, кто ведёт брони; предупреждение о картинке — только тому, кто нажал кнопку
