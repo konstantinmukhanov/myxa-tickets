@@ -266,7 +266,8 @@ ok('Ксения не может выкупать, Настя — да: биле
   assert(texts.includes('Финдус и Рождество') && texts.includes('пн, 28 декабря · 16:00') && texts.includes('Билет на 3 человек'));
   assert(texts.includes(codes[1].slice(0, 4) + '-' + codes[1].slice(4)));
   assert(copy.pres.slides.every((sl) => sl.shapes.some((s) => s.replacedWith && s.replacedWith.url.includes('MYXA-'))));
-  assert(lastTo(TK_TOKEN, 'sendMessage', 112).payload.text.startsWith('🎟 Билеты отправлены (выкуп): Анна'));
+  const sentText = lastTo(TK_TOKEN, 'sendMessage', 112).payload.text;
+  assert(/^🎟 Билеты отправлены на сумму \d[\d ]* дин\. · Анна/.test(sentText), sentText);
   assert.deepStrictEqual(since(n, TK_TOKEN, 'sendMessage').filter((c) => c.payload.text.startsWith('🎟 Билеты отправлены')).map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'второму админу тоже, каждому один раз');
   // билет проходит на входе обычным сканером
   const r = JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify({ initData: initData(TK_TOKEN, KSENIA), action: 'scan', mode: 'check', show: 'F-2812-16', code: 'MYXA-' + codes[1] }) } }).content).result;

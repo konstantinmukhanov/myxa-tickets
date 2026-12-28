@@ -1656,7 +1656,7 @@ function rbSendTickets_(job) {
     tkSend_(job.chatId, '⚠️ Не все билеты дошли до ' + tkEsc_(rbViewer_(b)) + ' (' + failed + ' из ' + items.length + '). Коды: ' +
       b.codes.map(function (c) { return '<code>' + tkPretty_(c) + '</code>'; }).join(', '));
   } else if (!donate || why) { // о каждой записи за донат отдельно не пишем — итог виден в самом сообщении
-    const sent = (donate ? '🎟 Билеты отправлены: ' : fresh.gift ? '🎁 Билеты отправлены (подарок): ' : '🎟 Билеты отправлены (выкуп): ') + tkEsc_(rbViewer_(b)) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.';
+    const sent = (donate ? '🎟 Билеты отправлены: ' : fresh.gift ? '🎁 Билеты отправлены (подарок): ' : '🎟 Билеты отправлены на сумму ' + tkMoney_(fresh.sum) + ' дин. · ') + tkEsc_(rbViewer_(b)) + ' · ' + tkEsc_(show2) + ' · ' + items.length + ' шт.';
     tkSend_(job.chatId, sent +
       (why ? '\n⚠️ Картинка билета не собралась, ушли простые QR: ' + tkEsc_(why) + ' (аккаунт задания: ' + tkEsc_(rbWho_()) + ')' : ''));
     // о выкупе и подарке узнают все админы и сотрудники показа; предупреждение о картинке — только тому, кто нажал кнопку
