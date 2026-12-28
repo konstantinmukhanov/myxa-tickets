@@ -71,7 +71,7 @@ ok('настройка: tkSetup + rbSetup — лист «Брони», коло�
   };
   botMsg(NASTYA, '/start inv_' + staffInvite('staff')); // сотрудник ведёт брони, контролёр — нет
   const kbN = lastTo(TK_TOKEN, 'sendMessage', 112).payload.reply_markup.keyboard.flat().map((b) => b.text);
-  assert.deepStrictEqual(kbN, ['📷 Сканер', '📋 Показы', '🎫 Брони', '🖨 Выпустить', '📊 Отчёт', '❓ Помощь']);
+  assert.deepStrictEqual(kbN, ['📋 Показы', '🎫 Брони', '🖨 Выпустить', '📊 Отчёт', '❓ Помощь']);
   botMsg(KSENIA, '/start inv_' + staffInvite('door'));
   const url = rbSetup();
   assert(S.sheets['Брони']);

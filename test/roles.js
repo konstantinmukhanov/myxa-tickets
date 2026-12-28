@@ -97,7 +97,7 @@ ok('контролёр: видит только свой показ, пропу�
   assert(scan(PETYA, 'door', 'K-2612-15', 'AAAA2222').title.startsWith('Продан · 2 500 дин.'));
   assert.strictEqual(api(PETYA, { action: 'stats', show: 'K-2612-17' }).stats, null);
   const kb = last(msg(PETYA, '/help')).reply_markup.keyboard.flat().map((b) => b.text);
-  assert.deepStrictEqual(kb, ['📷 Сканер', '📋 Показы', '📊 Отчёт', '❓ Помощь']);
+  assert.deepStrictEqual(kb, ['📋 Показы', '📊 Отчёт', '❓ Помощь']);
   assert(last(msg(PETYA, '/bron')).text.includes('брони ведут другие'));
   assert(last(msg(PETYA, '/new')).text.includes('администраторы и сотрудники'));
   assert.strictEqual(toast(btn(PETYA, 'n|K-2612-15')), 'Это не ваш показ');
