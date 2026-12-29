@@ -581,6 +581,72 @@ ok('rbCheckTicketImage: пробный билет администратору �
   assert.strictEqual(p[0].payload.photo.kind, 'png-ticket');
 });
 
+ok('«🎫 Брони» кнопками: копия брони, выкуп из неё обновляет все сообщения, выкупленные — отдельно', () => {
+  at('28.12.2026 11:00');
+  const PETR = { id: 981, first_name: 'Пётр', username: 'petr' };
+  const p = rb(PETR, { action: 'book', show: 'F-3012-16', name: 'Пётр', n: { 2: 1 } });
+  at('28.12.2026 11:30');
+  const l = rb({ id: 982, first_name: 'Лида' }, { action: 'book', show: 'F-3012-16', name: 'Лида', n: { 1: 1 } });
+  assert(p.ok && l.ok, JSON.stringify([p, l]));
+  const list = () => { botMsg(KOSTYA, '🎫 Брони'); return lastTo(TK_TOKEN, 'sendMessage', 111).payload; };
+  let v = list();
+  let kb = v.reply_markup.inline_keyboard.map((r) => r[0]);
+  const paidBtn = kb.pop();
+  assert(/^✅ Выкупленные: \d+$/.test(paidBtn.text) && paidBtn.callback_data === 'rb|paid', JSON.stringify(paidBtn));
+  assert(v.text.endsWith('Нажмите на бронь — пришлю её с кнопками.'), v.text);
+  const mine = kb.filter((b) => [p, l].some((x) => b.callback_data === 'rb|o|' + x.booking.id)).map((b) => b.text);
+  assert.deepStrictEqual(mine, ['30.12 16:00 · Пётр @petr · 2 места', '30.12 16:00 · Лида · 1 место'], 'раньше срок — выше');
+  assert.strictEqual(kb.length, rows('Брони').filter((r) => r[12] === 'ждёт оплаты').length);
+  // копия: тот же текст и кнопки, что в первом сообщении
+  const pid = p.booking.id;
+  const msgs = () => JSON.parse(booking(pid)[20]);
+  const first = msgs();
+  assert.strictEqual(first.length, 2);
+  botBtn(KOSTYA, 'rb|o|' + pid);
+  const copy = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
+  assert(copy.text.startsWith('<b>🎫 Бронь · Финдус и Рождество, ср, 30 декабря в 16:00</b>\nПётр @petr') && /Свободно ещё: \d+ из 26$/.test(copy.text), copy.text);
+  assert.deepStrictEqual(copy.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✅ Выкуплено', '🎁 Подарить', '✖ Отменить', 'Написать зрителю']);
+  const one = msgs();
+  assert.strictEqual(one.length, 3);
+  // ещё раз — прежняя копия удаляется, первые сообщения остаются
+  let n = mark();
+  botBtn(KOSTYA, 'rb|o|' + pid);
+  assert.deepStrictEqual(since(n, TK_TOKEN, 'deleteMessage').map((c) => [String(c.payload.chat_id), c.payload.message_id]), [[String(one[2][0]), one[2][1]]]);
+  assert.deepStrictEqual(msgs().slice(0, 2), first);
+  assert.strictEqual(msgs().length, 3);
+  // выкуп из копии: обновились все три сообщения, второй раз выкупить нельзя
+  n = mark();
+  botBtn(KOSTYA, 'rb|okok|' + pid, msgs()[2][1]);
+  assert.strictEqual(since(n, TK_TOKEN, 'editMessageText').filter((c) => c.payload.text.includes('✅ Выкуплено — Константин')).length, 3);
+  assert.strictEqual(rows('Билеты').filter((t) => t[5] === pid).length, 1);
+  botBtn(NASTYA, 'rb|okok|' + pid);
+  assert.strictEqual(answerText(), 'Уже выкуплена (Константин)');
+  assert.strictEqual(rows('Билеты').filter((t) => t[5] === pid).length, 1);
+  tkRunJobs();
+  // теперь она среди выкупленных: список открывается в том же сообщении, копия — с «Это был подарок»
+  kb = list().reply_markup.inline_keyboard.flat();
+  assert(!kb.some((b) => b.callback_data === 'rb|o|' + pid));
+  botBtn(KOSTYA, 'rb|paid', 800);
+  v = tg(TK_TOKEN, 'editMessageText').pop().payload;
+  assert(v.message_id === 800 && v.text.startsWith('<b>Выкупленные брони</b>'));
+  kb = v.reply_markup.inline_keyboard.flat();
+  assert(kb.some((b) => b.callback_data === 'rb|o|' + pid) && !kb.some((b) => b.callback_data === 'rb|o|' + l.booking.id));
+  assert.strictEqual(kb[kb.length - 1].callback_data, 'rb|wait');
+  botBtn(KOSTYA, 'rb|o|' + pid);
+  const paid = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
+  assert(paid.text.endsWith('<b>✅ Выкуплено — Константин</b>'), paid.text);
+  assert.deepStrictEqual(paid.reply_markup.inline_keyboard.flat().map((b) => b.text), ['🎁 Это был подарок', 'Написать зрителю']);
+  botBtn(KOSTYA, 'rb|wait', 800);
+  assert(tg(TK_TOKEN, 'editMessageText').pop().payload.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'rb|o|' + l.booking.id));
+  // бронь закрыли, а список старый: копия приходит без кнопок выкупа
+  botBtn(NASTYA, 'rb|xx|' + l.booking.id);
+  botBtn(KOSTYA, 'rb|o|' + l.booking.id);
+  const gone = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
+  assert(gone.text.endsWith('<b>✖ Отменена — Настя</b>') && !gone.reply_markup.inline_keyboard.length, gone.text);
+  botBtn(KSENIA, 'rb|o|' + pid);
+  assert.strictEqual(answerText(), 'Брони ведут Константин и Настя');
+});
+
 console.info('\nБронь: все проверки пройдены: ' + passed);
 const errs = S.logs.filter((l) => l.startsWith('ERR'));
 console.info('Ошибок в журнале скрипта: ' + errs.length + (errs.length ? '\n' + errs.join('\n') : ''));

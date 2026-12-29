@@ -14,7 +14,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const TK_BUILD = 'версия 1 от 28.12.2026, 22:14'; // 191de2c0
+const TK_BUILD = 'версия 1 от 29.12.2026, 09:53'; // 65a9c3b6
 
 const TK = {
   SHEET_SHOWS: 'Показы',
@@ -944,9 +944,11 @@ function tkHandleUpdate_(update) {
     case 'report':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Отчёт доступен администраторам.');
       return tkSend_(chatId, tkReportText_(), tkReportKeyboard_());
-    case 'bron':
+    case 'bron': {
       if (!rbIsBooker_(member)) return tkSend_(chatId, 'Брони ведут Константин и Настя.');
-      return tkSend_(chatId, rbSummaryText_());
+      const list = rbPickView_(false);
+      return tkSend_(chatId, list.text, list.kb);
+    }
     case 'new':
     case 'preview':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, 'Выпускать билеты могут администраторы.');
@@ -1004,7 +1006,7 @@ function tkHelpText_(m) {
       '🖨 Выпустить (/new) — билеты в PDF для печати\n' +
       '🧪 Образец (/preview) — пробный лист по макету, без выпуска\n' +
       '📊 Отчёт (/report) — наличные: открытые продажи по продавцам и всего; под отчётом — «🔒 Закрыть» продажи по показу\n' +
-      '🎫 Брони (/bron) — брони на показы в студии: продано, ждут оплаты, свободно\n' +
+      '🎫 Брони (/bron) — брони на показы в студии: продано, ждут оплаты, свободно; нажмите на имя — пришлю бронь с кнопками\n' +
       '🚫 Аннулировать (/void) — потерянный билет\n' +
       '➕ Пригласить (/invite) · 👥 Команда (/team)\n\n' + tkVersionText_();
   }
