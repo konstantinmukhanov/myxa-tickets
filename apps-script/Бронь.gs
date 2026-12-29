@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 29.12.2026, 09:53'; // 4a6a398e
+const RB_BUILD = 'версия 2 от 29.12.2026, 11:14'; // 9586db8e
 
 const RB = {
   SHEET: 'Брони',
@@ -777,12 +777,12 @@ function rbContactRows_(b) {
   return nick ? [[{ text: 'Написать зрителю', url: 'https://t.me/' + nick.replace(/^@/, '') }]] : [];
 }
 
-/** Кнопки действий под сообщением о брони: по её состоянию. */
-function rbActionRows_(b) {
+/** Кнопки действий под сообщением о брони: по её состоянию; «Продлить» — только админу. */
+function rbActionRows_(b, admin) {
   if (b.status === RB.STATUS.WAIT) {
     return [
       [{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + b.id }, { text: '🎁 Подарить', callback_data: 'rb|g|' + b.id }],
-      [{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }],
+      (admin ? [{ text: '⏳ Продлить', callback_data: 'rb|e|' + b.id }] : []).concat([{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }]),
     ];
   }
   if (b.status === RB.STATUS.GOING) return [[{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }]];
@@ -793,11 +793,10 @@ function rbActionRows_(b) {
 function rbNotifyTeamNew_(b, show, start) {
   const free = rbFree_(show, rbHeld_(rbBookings_()));
   const text = rbTeamText_(b, show, start) + '\n\nСвободно ещё: ' + free + ' из ' + show.cap;
-  const actions = rbActionRows_(b);
-  const kb = { inline_keyboard: actions.concat(rbContactRows_(b)) };
   const msgs = [];
   rbTeamFor_(b.show).forEach(function (m) {
-    let r = tkSend_(m.id, text, kb);
+    const actions = rbActionRows_(b, tkIsAdmin_(m));
+    let r = tkSend_(m.id, text, { inline_keyboard: actions.concat(rbContactRows_(b)) });
     if (!(r && r.ok)) { // запасной вариант: только кнопки действий — сообщение о брони должно дойти всегда
       console.error('Бронь ' + b.id + ': сообщение для ' + m.name + ' не ушло: ' + JSON.stringify(r));
       r = tkSend_(m.id, text, { inline_keyboard: actions });
@@ -810,11 +809,11 @@ function rbNotifyTeamNew_(b, show, start) {
 /** Поменять сообщения о брони у всех, кто ведёт брони: дописать итог, оставить только уместные кнопки. */
 function rbUpdateTeam_(b, show, start, line) {
   const text = rbTeamText_(b, show, start) + '\n\n<b>' + tkEsc_(line) + '</b>';
-  const actions = rbActionRows_(b);
   const contacts = rbContactRows_(b);
-  const kb = { inline_keyboard: actions.concat(contacts) };
+  const admins = rbAdminChats_();
   (b.staffMsgs || []).forEach(function (p) {
-    const r = tkEdit_(p[0], p[1], text, kb);
+    const actions = rbActionRows_(b, admins[String(p[0])]);
+    const r = tkEdit_(p[0], p[1], text, { inline_keyboard: actions.concat(contacts) });
     if (r && r.ok === false && contacts.length) tkEdit_(p[0], p[1], text, { inline_keyboard: actions });
   });
 }
@@ -885,13 +884,13 @@ function rbStateLine_(b) {
  * Прислать копию сообщения о брони. Она встаёт в staffMsgs рядом с первыми сообщениями (третий элемент — признак копии),
  * поэтому выкуп или отмена обновляют все сразу. Прежняя копия в этом же чате удаляется.
  */
-function rbSendCopy_(id, chatId) {
+function rbSendCopy_(id, chatId, admin) {
   const b = rbBooking_(id);
   const show = tkShow_(b.show);
   const line = rbStateLine_(b);
   const text = rbTeamText_(b, show, show ? rbStart_(show) : null) + '\n\n' +
     (line ? '<b>' + tkEsc_(line) + '</b>' : show ? 'Свободно ещё: ' + rbFree_(show, rbHeld_(rbBookings_())) + ' из ' + show.cap : '');
-  const actions = rbActionRows_(b);
+  const actions = rbActionRows_(b, admin);
   let r = tkSend_(chatId, text, { inline_keyboard: actions.concat(rbContactRows_(b)) });
   if (!(r && r.ok)) r = tkSend_(chatId, text, { inline_keyboard: actions }); // ссылку на зрителя Telegram мог отклонить
   if (!(r && r.ok && r.result)) return;
@@ -910,10 +909,71 @@ function rbSendCopy_(id, chatId) {
   old.forEach(function (p) { tkTg_('deleteMessage', { chat_id: p[0], message_id: p[1] }); });
 }
 
+/* ----- Продлить бронь: только админы ----- */
+
+/** Кому показывать «⏳ Продлить»: { chat_id: true }. */
+function rbAdminChats_() {
+  const out = {};
+  tkTeam_().forEach(function (m) { if (m.active && tkIsAdmin_(m)) out[String(m.id)] = true; });
+  return out;
+}
+
+/** Новые сроки на выбор: позже нынешнего и не позже начала показа. */
+function rbExtendOptions_(b, start) {
+  const now = rbNowMs_();
+  const from = Math.max(now, b.deadline.getTime());
+  const h = 3600e3;
+  const seen = {};
+  return [
+    ['На 3 часа', from + 3 * h],
+    ['На сутки', from + 24 * h],
+    ['За 2 часа до показа', start.getTime() - RB.PAY_BEFORE_START_H * h],
+    ['До начала показа', start.getTime()],
+  ].filter(function (o) {
+    const ok = o[1] > from && o[1] <= start.getTime() && !seen[o[1]];
+    seen[o[1]] = true;
+    return ok;
+  }).map(function (o) {
+    // в кнопке — сам срок, а не «плюс 3 часа»: двойное нажатие не продлит дважды
+    return [{ text: o[0] + ' — до ' + rbWhen_(new Date(o[1])), callback_data: 'rb|ee|' + b.id + '|' + Math.floor(o[1] / 60e3) }];
+  });
+}
+
+/** Продлить: новый срок в таблицу, сообщение зрителю и команде. minutes — новый срок в минутах от 1970 года (из кнопки). */
+function rbExtend_(id, member, minutes, chatId, answer) {
+  const lock = tkLock_();
+  if (!lock.tryLock(20000)) return answer('Таблица занята, нажмите ещё раз');
+  let b;
+  let show;
+  let start;
+  try {
+    b = rbBooking_(id);
+    if (!b) return answer('Бронь не найдена');
+    if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже закрыта: ' + b.status);
+    show = tkShow_(b.show);
+    start = show ? rbStart_(show) : null;
+    if (!start) return answer('Показ ' + b.show + ' не найден в «Показах»');
+    if (show.closed) return answer('Продажи на этот показ закрыты');
+    const till = Number(minutes) * 60e3;
+    if (!(till > rbNowMs_()) || till > start.getTime()) return answer('Этот срок уже не подходит, откройте «Продлить» заново');
+    if (till < b.deadline.getTime() + 60e3) return answer('Бронь уже действует до ' + rbWhen_(b.deadline));
+    rbSet_(b, 'deadline', new Date(till));
+    // напомнить ещё раз — если до нового срока далеко; иначе напоминание пришло бы сразу за этим сообщением
+    rbSet_(b, 'remDeadline', till - rbNowMs_() > (RB.REMIND_BEFORE_DEADLINE_H + 1) * 3600e3 ? '' : 'да');
+    tkLog_(member, 'бронь', b.id, show.code, 'продлена', 'до ' + rbWhen_(b.deadline));
+  } finally {
+    lock.releaseLock();
+  }
+  answer('Продлена до ' + rbWhen_(b.deadline));
+  rbUpdateTeam_(b, show, start, '⏳ Продлена до ' + rbWhen_(b.deadline) + ' — ' + member.name);
+  const r = rbTell_(b, 'extended', rbTextExtended_(b, show, start), show, start);
+  if (!(r && r.ok)) tkSend_(chatId, '⚠️ Бронь продлена, но сообщить зрителю не удалось: ' + tkEsc_(rbViewer_(b)));
+}
+
 /**
  * Кнопки под бронью в служебном боте. parts: ['rb', действие, ID].
  * ok → okok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки;
- * o — прислать копию брони; wait / paid — список «ждут выкупа» / «выкупленные».
+ * e → ee — продлить (только админ); o — прислать копию брони; wait / paid — список «ждут выкупа» / «выкупленные».
  */
 function rbStaffCallback_(q, member, parts, answer) {
   const act = parts[1];
@@ -930,7 +990,7 @@ function rbStaffCallback_(q, member, parts, answer) {
   if (act === 'o') {
     if (!rbBooking_(id)) return answer('Бронь не найдена');
     answer();
-    return rbSendCopy_(id, chatId);
+    return rbSendCopy_(id, chatId, tkIsAdmin_(member));
   }
   if (act === 'x') { // подтверждение отмены
     const b = rbBooking_(id);
@@ -940,6 +1000,21 @@ function rbStaffCallback_(q, member, parts, answer) {
     return tkTg_('editMessageReplyMarkup', {
       chat_id: chatId, message_id: mid,
       reply_markup: { inline_keyboard: [[{ text: b.kind === 'donate' ? 'Да, отменить запись' : 'Да, отменить бронь', callback_data: 'rb|xx|' + id }, { text: '← Назад', callback_data: 'rb|back|' + id }]] },
+    });
+  }
+  if (act === 'e' || act === 'ee') { // продлить: выбор срока → новый срок
+    if (!tkIsAdmin_(member)) return answer('Продлевают бронь только администраторы');
+    if (act === 'ee') return rbExtend_(id, member, parts[3], chatId, answer);
+    const b = rbBooking_(id);
+    if (!b) return answer('Бронь не найдена');
+    if (b.status !== RB.STATUS.WAIT) return answer('Бронь уже ' + (b.status === RB.STATUS.EXPIRED ? 'снята по сроку' : 'закрыта: ' + b.status));
+    const s = tkShow_(b.show);
+    if (s && s.closed) return answer('Продажи на этот показ закрыты');
+    const rows = s && rbStart_(s) ? rbExtendOptions_(b, rbStart_(s)) : [];
+    if (!rows.length) return answer('Продлить некуда: бронь уже действует до начала показа');
+    answer();
+    return tkTg_('editMessageReplyMarkup', {
+      chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: rows.concat([[{ text: '← Назад', callback_data: 'rb|back|' + id }]]) },
     });
   }
   if (act === 'ok') { // подтверждение выкупа: билеты сразу уходят зрителю, случайное нажатие не вернуть
@@ -973,7 +1048,7 @@ function rbStaffCallback_(q, member, parts, answer) {
     answer();
     const b = rbBooking_(id);
     return tkTg_('editMessageReplyMarkup', {
-      chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: b ? rbActionRows_(b).concat(rbContactRows_(b)) : [] },
+      chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: b ? rbActionRows_(b, tkIsAdmin_(member)).concat(rbContactRows_(b)) : [] },
     });
   }
   if (act === 'pp') return rbMarkGift_(id, member, answer);
@@ -1297,7 +1372,7 @@ function rbSendAfisha_(chatId) {
 /* ===================== Сообщения зрителю: Telegram или письмо ===================== */
 
 /**
- * Написать зрителю туда, куда он попросил. kind: booked | deadline | expired | cancelled | day | tickets.
+ * Написать зрителю туда, куда он попросил. kind: booked | deadline | extended | expired | cancelled | day | tickets.
  * Возвращает { ok, description }.
  */
 function rbTell_(b, kind, html, show, start, images) {
@@ -1311,7 +1386,7 @@ function rbTell_(b, kind, html, show, start, images) {
 function rbTellKeyboard_(b, kind, show) {
   if (kind === 'expired') return [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]];
   if (b.kind === 'donate') return kind === 'cancelled' ? [[{ text: 'Открыть афишу', web_app: { url: rbAppUrl_() } }]] : rbGoingRows_(b, show);
-  if (kind === 'booked' || kind === 'deadline') return rbViewerKeyboard_(true, show).inline_keyboard;
+  if (kind === 'booked' || kind === 'deadline' || kind === 'extended') return rbViewerKeyboard_(true, show).inline_keyboard;
   if (kind === 'cancelled') return rbViewerKeyboard_(false, show).inline_keyboard;
   return rbMapKeyboard_([show]).inline_keyboard;
 }
@@ -1321,6 +1396,7 @@ function rbSubject_(b, kind, show, start) {
   switch (kind) {
     case 'booked': return 'Бронь принята: ' + what;
     case 'deadline': return 'Бронь скоро снимется: ' + what;
+    case 'extended': return 'Бронь продлена: ' + what;
     case 'expired': return 'Бронь снята: ' + what;
     case 'cancelled': return (b.kind === 'donate' ? 'Запись отменена: ' : 'Бронь отменена: ') + what;
     case 'day': return 'Скоро спектакль: ' + what;
@@ -1407,7 +1483,7 @@ function rbLetter_(b, kind, html, show) {
   if (b && b.key && kind !== 'cancelled' && kind !== 'expired') buttons += brush(b.kind === 'donate' ? 'going' : 'my', rbMyUrl_(b));
   if (kind === 'tickets' || kind === 'day') buttons += strict('Открыть на карте', rbMapUrl_(show));
   if (kind === 'expired' || kind === 'cancelled') buttons += brush('afisha', rbSiteUrl_(''));
-  const head = { code: 'Код', booked: 'Бронь', deadline: 'Бронь', expired: 'Бронь снята', cancelled: 'Отмена', day: 'Скоро' }[kind] || (b && b.kind === 'donate' ? 'Билет' : 'Билеты');
+  const head = { code: 'Код', booked: 'Бронь', deadline: 'Бронь', extended: 'Бронь', expired: 'Бронь снята', cancelled: 'Отмена', day: 'Скоро' }[kind] || (b && b.kind === 'donate' ? 'Билет' : 'Билеты');
   const font = "font-family:'PT Sans',Arial,Helvetica,sans-serif;";
   return '<div style="background:#ffffff;padding:12px 8px;' + font + 'font-size:16px;line-height:1.5;color:#111111">' +
     '<div style="max-width:520px;margin:0 auto;border:1px solid #111111;background:#ffffff">' +
@@ -1662,6 +1738,11 @@ function rbTextDeadline_(b, show, start) {
     'Чтобы не потерять места, ' + rbAsk_(b, ' и договоритесь о выкупе') + rbNoNickNote_(b);
 }
 
+function rbTextExtended_(b, show, start) {
+  return 'Мы продлили вашу бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + '. Теперь она действует до <b>' + rbWhen_(b.deadline) + '</b>.\n\n' +
+    'Чтобы выкупить билеты наличными, ' + rbAsk_(b, ' — договоримся о встрече') + rbNoNickNote_(b);
+}
+
 function rbTextPaid_(b, show, start, late) {
   return (b.gift
     ? '🎁 Вам подарили билеты на спектакль «' + tkEsc_(show.title) + '», ' + rbWhen_(start) + '. '
@@ -1674,9 +1755,9 @@ function rbTextPaid_(b, show, start, late) {
 
 function rbTextExpired_(b, show, start) {
   const open = rbNowMs_() < rbBookingClosesAt_(show, start).getTime();
-  return 'Ваша бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' снята: билеты не были выкуплены до ' + rbWhen_(b.deadline) + '. ' +
+  return 'Ваша бронь на «' + tkEsc_(show.title) + '» ' + rbWhen_(start) + ' снята: билеты не были выкуплены до ' + rbWhen_(b.deadline) + '.' + (rbNowMs_() >= start.getTime() ? '' : ' ' +
     'Места снова в продаже. Если вы всё ещё хотите прийти — ' +
-    (open ? 'забронируйте заново или купите билет на входе, если останутся места.' : 'приходите и купите билет на входе, если останутся места.');
+    (open ? 'забронируйте заново или купите билет на входе, если останутся места.' : 'приходите и купите билет на входе, если останутся места.'));
 }
 
 function rbTextCancelled_(b, show, start) {

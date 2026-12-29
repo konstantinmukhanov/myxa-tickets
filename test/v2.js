@@ -457,6 +457,16 @@ ok('email: срок выкупа истёк — письма о сроке и о
   const body = { email: 'late@example.com', name: 'Л', show: 'B-2101-16', n: { 1: 1 } };
   rb(null, Object.assign({ action: 'mail_code' }, body));
   assert(rb(null, Object.assign({ action: 'mail_book', code: codeOf(S.mails[S.mails.length - 1]) }, body)).ok);
+  // продлили — письмо с новым сроком и кнопкой на страницу брони, дальше срок считается от нового
+  const lb = rbBooking_(rows('Брони').find((r) => r[24] === 'late@example.com')[0]);
+  const old = lb.deadline.getTime();
+  const k = S.mails.length;
+  botBtn(KOSTYA, 'rb|ee|' + lb.id + '|' + (old / 60e3 + 60));
+  const ext = S.mails[S.mails.length - 1];
+  assert.strictEqual(S.mails.length, k + 1);
+  assert(ext.to === 'late@example.com' && ext.subject.startsWith('Бронь продлена: ') && ext.htmlBody.includes('Мы продлили вашу бронь') && ext.htmlBody.includes('my=' + lb.key), ext.htmlBody);
+  rbSet_(rbBooking_(lb.id), 'deadline', new Date(old));
+  rbSet_(rbBooking_(lb.id), 'remDeadline', '');
   const n = S.mails.length;
   at('11.01.2027 11:30');
   rbTick();
