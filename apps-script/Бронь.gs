@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 29.12.2026, 11:14'; // 9586db8e
+const RB_BUILD = 'версия 2 от 29.12.2026, 11:18'; // ffa18ccd
 
 const RB = {
   SHEET: 'Брони',
@@ -777,12 +777,12 @@ function rbContactRows_(b) {
   return nick ? [[{ text: 'Написать зрителю', url: 'https://t.me/' + nick.replace(/^@/, '') }]] : [];
 }
 
-/** Кнопки действий под сообщением о брони: по её состоянию; «Продлить» — только админу. */
-function rbActionRows_(b, admin) {
+/** Кнопки действий под сообщением о брони: по её состоянию. */
+function rbActionRows_(b) {
   if (b.status === RB.STATUS.WAIT) {
     return [
       [{ text: '✅ Выкуплено', callback_data: 'rb|ok|' + b.id }, { text: '🎁 Подарить', callback_data: 'rb|g|' + b.id }],
-      (admin ? [{ text: '⏳ Продлить', callback_data: 'rb|e|' + b.id }] : []).concat([{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }]),
+      [{ text: '⏳ Продлить', callback_data: 'rb|e|' + b.id }, { text: '✖ Отменить', callback_data: 'rb|x|' + b.id }],
     ];
   }
   if (b.status === RB.STATUS.GOING) return [[{ text: '✖ Отменить', callback_data: 'rb|x|' + b.id }]];
@@ -793,10 +793,11 @@ function rbActionRows_(b, admin) {
 function rbNotifyTeamNew_(b, show, start) {
   const free = rbFree_(show, rbHeld_(rbBookings_()));
   const text = rbTeamText_(b, show, start) + '\n\nСвободно ещё: ' + free + ' из ' + show.cap;
+  const actions = rbActionRows_(b);
+  const kb = { inline_keyboard: actions.concat(rbContactRows_(b)) };
   const msgs = [];
   rbTeamFor_(b.show).forEach(function (m) {
-    const actions = rbActionRows_(b, tkIsAdmin_(m));
-    let r = tkSend_(m.id, text, { inline_keyboard: actions.concat(rbContactRows_(b)) });
+    let r = tkSend_(m.id, text, kb);
     if (!(r && r.ok)) { // запасной вариант: только кнопки действий — сообщение о брони должно дойти всегда
       console.error('Бронь ' + b.id + ': сообщение для ' + m.name + ' не ушло: ' + JSON.stringify(r));
       r = tkSend_(m.id, text, { inline_keyboard: actions });
@@ -809,11 +810,11 @@ function rbNotifyTeamNew_(b, show, start) {
 /** Поменять сообщения о брони у всех, кто ведёт брони: дописать итог, оставить только уместные кнопки. */
 function rbUpdateTeam_(b, show, start, line) {
   const text = rbTeamText_(b, show, start) + '\n\n<b>' + tkEsc_(line) + '</b>';
+  const actions = rbActionRows_(b);
   const contacts = rbContactRows_(b);
-  const admins = rbAdminChats_();
+  const kb = { inline_keyboard: actions.concat(contacts) };
   (b.staffMsgs || []).forEach(function (p) {
-    const actions = rbActionRows_(b, admins[String(p[0])]);
-    const r = tkEdit_(p[0], p[1], text, { inline_keyboard: actions.concat(contacts) });
+    const r = tkEdit_(p[0], p[1], text, kb);
     if (r && r.ok === false && contacts.length) tkEdit_(p[0], p[1], text, { inline_keyboard: actions });
   });
 }
@@ -884,13 +885,13 @@ function rbStateLine_(b) {
  * Прислать копию сообщения о брони. Она встаёт в staffMsgs рядом с первыми сообщениями (третий элемент — признак копии),
  * поэтому выкуп или отмена обновляют все сразу. Прежняя копия в этом же чате удаляется.
  */
-function rbSendCopy_(id, chatId, admin) {
+function rbSendCopy_(id, chatId) {
   const b = rbBooking_(id);
   const show = tkShow_(b.show);
   const line = rbStateLine_(b);
   const text = rbTeamText_(b, show, show ? rbStart_(show) : null) + '\n\n' +
     (line ? '<b>' + tkEsc_(line) + '</b>' : show ? 'Свободно ещё: ' + rbFree_(show, rbHeld_(rbBookings_())) + ' из ' + show.cap : '');
-  const actions = rbActionRows_(b, admin);
+  const actions = rbActionRows_(b);
   let r = tkSend_(chatId, text, { inline_keyboard: actions.concat(rbContactRows_(b)) });
   if (!(r && r.ok)) r = tkSend_(chatId, text, { inline_keyboard: actions }); // ссылку на зрителя Telegram мог отклонить
   if (!(r && r.ok && r.result)) return;
@@ -909,14 +910,7 @@ function rbSendCopy_(id, chatId, admin) {
   old.forEach(function (p) { tkTg_('deleteMessage', { chat_id: p[0], message_id: p[1] }); });
 }
 
-/* ----- Продлить бронь: только админы ----- */
-
-/** Кому показывать «⏳ Продлить»: { chat_id: true }. */
-function rbAdminChats_() {
-  const out = {};
-  tkTeam_().forEach(function (m) { if (m.active && tkIsAdmin_(m)) out[String(m.id)] = true; });
-  return out;
-}
+/* ----- Продлить бронь: админы и сотрудники показа ----- */
 
 /** Новые сроки на выбор: позже нынешнего и не позже начала показа. */
 function rbExtendOptions_(b, start) {
@@ -973,7 +967,7 @@ function rbExtend_(id, member, minutes, chatId, answer) {
 /**
  * Кнопки под бронью в служебном боте. parts: ['rb', действие, ID].
  * ok → okok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки;
- * e → ee — продлить (только админ); o — прислать копию брони; wait / paid — список «ждут выкупа» / «выкупленные».
+ * e → ee — продлить; o — прислать копию брони; wait / paid — список «ждут выкупа» / «выкупленные».
  */
 function rbStaffCallback_(q, member, parts, answer) {
   const act = parts[1];
@@ -990,7 +984,7 @@ function rbStaffCallback_(q, member, parts, answer) {
   if (act === 'o') {
     if (!rbBooking_(id)) return answer('Бронь не найдена');
     answer();
-    return rbSendCopy_(id, chatId, tkIsAdmin_(member));
+    return rbSendCopy_(id, chatId);
   }
   if (act === 'x') { // подтверждение отмены
     const b = rbBooking_(id);
@@ -1003,7 +997,6 @@ function rbStaffCallback_(q, member, parts, answer) {
     });
   }
   if (act === 'e' || act === 'ee') { // продлить: выбор срока → новый срок
-    if (!tkIsAdmin_(member)) return answer('Продлевают бронь только администраторы');
     if (act === 'ee') return rbExtend_(id, member, parts[3], chatId, answer);
     const b = rbBooking_(id);
     if (!b) return answer('Бронь не найдена');
@@ -1048,7 +1041,7 @@ function rbStaffCallback_(q, member, parts, answer) {
     answer();
     const b = rbBooking_(id);
     return tkTg_('editMessageReplyMarkup', {
-      chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: b ? rbActionRows_(b, tkIsAdmin_(member)).concat(rbContactRows_(b)) : [] },
+      chat_id: chatId, message_id: mid, reply_markup: { inline_keyboard: b ? rbActionRows_(b).concat(rbContactRows_(b)) : [] },
     });
   }
   if (act === 'pp') return rbMarkGift_(id, member, answer);
