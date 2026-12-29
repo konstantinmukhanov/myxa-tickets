@@ -164,6 +164,8 @@ ok('брони получают админы и сотрудники этого 
   assert(since(n, 'sendMessage', 222)[0].payload.text.includes('Финдус, 30.12 в 16:00'));
   assert.deepStrictEqual(access(222), ['сотрудник:F-3012-16', 'сотрудник:K-2612-15', 'сотрудник:K-2612-17']);
   assert(last(msg(KSENIA, '/bron')).text.includes('Анна'));
+  const seen = last(msg(KSENIA, '/bron')).reply_markup.inline_keyboard.flat().filter((b) => b.callback_data.startsWith('rb|o|')).map((b) => rbBooking_(b.callback_data.split('|')[2]).show);
+  assert(seen.length && seen.every((s) => tkCan_(tkMember_(222), 'book', s)), 'в списке — только свои показы: ' + seen);
   assert(toast(btn(KSENIA, 'rb|okok|' + r.booking.id)).startsWith('Выкуплено'));
   // об отправке билетов узнают все админы и сотрудники показа, остальные в команде — нет
   n = mark();

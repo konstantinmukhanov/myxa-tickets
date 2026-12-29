@@ -19,7 +19,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const TK_BUILD = 'версия 2 от 28.12.2026, 22:14'; // 91aa2d8c
+const TK_BUILD = 'версия 2 от 29.12.2026, 09:53'; // 924644d5
 
 const TK = {
   SHEET_SHOWS: 'Показы',
@@ -1186,9 +1186,11 @@ function tkHandleUpdate_(update) {
     case 'report':
       if (!tkIsAdmin_(member)) return tkSend_(chatId, tkMyReportText_(member), tkMenuKeyboard_(member));
       return tkSend_(chatId, tkReportText_(), tkReportKeyboard_());
-    case 'bron':
+    case 'bron': {
       if (!tkCanAny_(member, 'book')) return tkSend_(chatId, 'На ваших показах брони ведут другие.');
-      return tkSend_(chatId, rbSummaryText_(member));
+      const list = rbPickView_(member, false);
+      return tkSend_(chatId, list.text, list.kb);
+    }
     case 'new':
     case 'preview':
       if (!tkCanAny_(member, 'issue')) return tkSend_(chatId, 'Выпускать билеты могут администраторы и сотрудники показа.');
@@ -1248,7 +1250,7 @@ function tkHelpText_(m) {
     '📋 Показы (/shows) — ' + (admin ? 'показы' : 'ваши показы') + ' и сколько продано.';
   if (!admin) {
     s += '\n📊 Отчёт (/report) — ' + (sell ? 'продажи и наличные по вашим показам' : 'продажи и ваши наличные') + '.' +
-      (sell ? '\n🎫 Брони (/bron) — кто ждёт выкупа. О новых бронях напишу сам, выкуп отмечайте кнопкой под сообщением.\n🖨 Выпустить (/new) — билеты в PDF для печати, пока есть свободные места.' : '') +
+      (sell ? '\n🎫 Брони (/bron) — кто ждёт выкупа. Нажмите на имя — пришлю бронь с кнопками. О новых бронях напишу сам.\n🖨 Выпустить (/new) — билеты в PDF для печати, пока есть свободные места.' : '') +
       '\nПрошедший показ видно ещё ' + TK.KEEP_DAYS + ' дней.';
     return s;
   }
@@ -1256,7 +1258,7 @@ function tkHelpText_(m) {
     '🖨 Выпустить (/new) — билеты в PDF для печати\n' +
     '🧪 Образец (/preview) — пробный лист по макету, без выпуска\n' +
     '📊 Отчёт (/report) — наличные: открытые продажи по продавцам и всего; под отчётом — «🔒 Закрыть» продажи по показу\n' +
-    '🎫 Брони (/bron) — брони и записи: продано, ждут оплаты, свободно\n' +
+    '🎫 Брони (/bron) — брони и записи: продано, ждут оплаты, свободно; нажмите на имя — пришлю бронь с кнопками\n' +
     '🚫 Аннулировать (/void) — потерянный билет\n' +
     '➕ Пригласить (/invite) — ссылка сразу с ролью и показами\n' +
     '✅ Проверить показ (/check, или кнопка в «📋 Показы») — что заполнено и что забыто у нового показа\n' +

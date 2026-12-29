@@ -185,6 +185,15 @@ ok('команда может отменить запись; отметить в
     botBtn(KOSTYA, 'rb|' + act + '|' + r.booking.id);
     assert.deepStrictEqual([booking(r.booking.id)[12], booking(r.booking.id)[21] || ''], ['записан', ''], act);
   });
+  // в «Брони» запись видна кнопкой вместе с ожидающими; в копии можно только отменить
+  botMsg(KOSTYA, '/bron');
+  const list = S.tg.filter((c) => c.token === TK_TOKEN && c.method === 'sendMessage').pop().payload;
+  const row = list.reply_markup.inline_keyboard.flat().find((b) => b.callback_data === 'rb|o|' + r.booking.id);
+  assert(row && /^💛 20\.01 18:00 · Иван · 2 места$/.test(row.text), JSON.stringify(row));
+  botBtn(KOSTYA, row.callback_data);
+  const copy = S.tg.filter((c) => c.token === TK_TOKEN && c.method === 'sendMessage').pop().payload;
+  assert(copy.text.includes('💛 Запись за донат') && copy.text.endsWith('<b>🎟 Записан, билет у зрителя</b>'), copy.text);
+  assert.deepStrictEqual(copy.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✖ Отменить']);
   botBtn(KOSTYA, 'rb|xx|' + r.booking.id);
   assert.strictEqual(booking(r.booking.id)[12], 'отменена');
 });

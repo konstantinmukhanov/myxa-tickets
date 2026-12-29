@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 28.12.2026, 22:14'; // 374f2f5d
+const RB_BUILD = 'версия 2 от 29.12.2026, 09:53'; // 4a6a398e
 
 const RB = {
   SHEET: 'Брони',
@@ -823,9 +823,97 @@ function rbSendTeam_(code, html) {
   rbTeamFor_(code).forEach(function (m) { tkSend_(m.id, html); });
 }
 
+/* ----- «🎫 Брони»: список кнопками, по нажатию — свежая копия сообщения о брони ----- */
+
+/** Брони для кнопок: кто ждёт выкупа и записи за донат (раньше срок — выше) или, если paid, уже выкупленные. Только показы, где человек ведёт брони. */
+function rbPickList_(member, paid) {
+  const now = rbNowMs_();
+  const shows = {};
+  tkShows_().forEach(function (s) {
+    if (!s.book || s.closed || !tkCan_(member, 'book', s)) return;
+    const start = rbStart_(s);
+    // выкупленные видны и после показа, пока продажи не закрыты: можно отметить «Это был подарок»
+    if (start && start.getTime() > now - (paid ? 7 * 864e5 : 0)) shows[s.code.toUpperCase()] = { show: s, start: start };
+  });
+  const st = RB.STATUS;
+  return rbBookings_().filter(function (b) {
+    return shows[b.show.toUpperCase()] && (paid ? b.status === st.PAID : b.status === st.WAIT || b.status === st.GOING);
+  }).map(function (b) {
+    const x = shows[b.show.toUpperCase()];
+    return { b: b, show: x.show, at: b.status === st.WAIT ? b.deadline.getTime() : x.start.getTime() };
+  }).sort(function (p, q) {
+    return (p.b.status === st.WAIT ? 0 : 1) - (q.b.status === st.WAIT ? 0 : 1) || p.at - q.at || (p.b.name.toLowerCase() < q.b.name.toLowerCase() ? -1 : 1);
+  });
+}
+
+/** Сообщение «🎫 Брони»: { text, kb }. */
+function rbPickView_(member, paid) {
+  const max = 90; // Telegram принимает не больше 100 кнопок
+  const list = rbPickList_(member, paid);
+  const kb = list.slice(0, max).map(function (e) {
+    const b = e.b;
+    return [{
+      text: (b.gift ? '🎁 ' : b.kind === 'donate' ? '💛 ' : '') + tkShortDate_(e.show.date) + ' ' + e.show.time + ' · ' + b.name + (b.channel === 'email' ? ' ' + (b.email || b.contact) : b.nick ? ' ' + b.nick : '') + ' · ' + rbSeatsWord_(b.seats),
+      callback_data: 'rb|o|' + b.id,
+    }];
+  });
+  let text;
+  if (paid) {
+    text = '<b>Выкупленные брони</b>';
+    if (!list.length) text += '\nПока нет.';
+    kb.push([{ text: '← Ждут выкупа', callback_data: 'rb|wait' }]);
+  } else {
+    text = rbSummaryText_(member);
+    const done = rbPickList_(member, true).length;
+    if (done) kb.push([{ text: '✅ Выкупленные: ' + done, callback_data: 'rb|paid' }]);
+  }
+  if (list.length) text += '\n\nНажмите на бронь — пришлю её с кнопками.' + (list.length > max ? ' Показаны первые ' + max + ' из ' + list.length + '.' : '');
+  return { text: text, kb: kb.length ? { inline_keyboard: kb } : null };
+}
+
+/** Чем закончилась бронь — строка под её копией. */
+function rbStateLine_(b) {
+  const st = RB.STATUS;
+  if (b.status === st.PAID) return (b.gift ? '🎁 Подарено — ' : '✅ Выкуплено — ') + b.closedBy;
+  if (b.status === st.EXPIRED) return '⌛ Снята по сроку';
+  if (b.status === st.CANCELLED) return '✖ Отменена — ' + b.closedBy;
+  if (b.status === st.GOING) return '🎟 Записан, билет у зрителя';
+  return '';
+}
+
+/**
+ * Прислать копию сообщения о брони. Она встаёт в staffMsgs рядом с первыми сообщениями (третий элемент — признак копии),
+ * поэтому выкуп или отмена обновляют все сразу. Прежняя копия в этом же чате удаляется.
+ */
+function rbSendCopy_(id, chatId) {
+  const b = rbBooking_(id);
+  const show = tkShow_(b.show);
+  const line = rbStateLine_(b);
+  const text = rbTeamText_(b, show, show ? rbStart_(show) : null) + '\n\n' +
+    (line ? '<b>' + tkEsc_(line) + '</b>' : show ? 'Свободно ещё: ' + rbFree_(show, rbHeld_(rbBookings_())) + ' из ' + show.cap : '');
+  const actions = rbActionRows_(b);
+  let r = tkSend_(chatId, text, { inline_keyboard: actions.concat(rbContactRows_(b)) });
+  if (!(r && r.ok)) r = tkSend_(chatId, text, { inline_keyboard: actions }); // ссылку на зрителя Telegram мог отклонить
+  if (!(r && r.ok && r.result)) return;
+  const lock = tkLock_();
+  if (!lock.tryLock(20000)) return; // копия работает и так, просто не обновится вместе с остальными
+  let old = [];
+  try {
+    const fresh = rbBooking_(id);
+    if (!fresh) return;
+    const isOld = function (p) { return p[2] && String(p[0]) === String(chatId); };
+    old = fresh.staffMsgs.filter(isOld);
+    rbSet_(fresh, 'staffMsgs', JSON.stringify(fresh.staffMsgs.filter(function (p) { return !isOld(p); }).concat([[String(chatId), r.result.message_id, 1]])));
+  } finally {
+    lock.releaseLock();
+  }
+  old.forEach(function (p) { tkTg_('deleteMessage', { chat_id: p[0], message_id: p[1] }); });
+}
+
 /**
  * Кнопки под бронью в служебном боте. parts: ['rb', действие, ID].
- * ok → okok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки.
+ * ok → okok — выкуплено; g → gg — подарить; x → xx — отменить; p → pp — уже «выкупленная» была подарком; back — вернуть кнопки;
+ * o — прислать копию брони; wait / paid — список «ждут выкупа» / «выкупленные».
  */
 function rbStaffCallback_(q, member, parts, answer) {
   const act = parts[1];
@@ -834,6 +922,16 @@ function rbStaffCallback_(q, member, parts, answer) {
   const mid = q.message ? q.message.message_id : null;
   const mine = rbBooking_(id);
   if (mine && !tkCan_(member, 'book', mine.show)) return answer('Это не ваш показ');
+  if (act === 'wait' || act === 'paid') {
+    answer();
+    const v = rbPickView_(member, act === 'paid');
+    return tkEdit_(chatId, mid, v.text, v.kb || { inline_keyboard: [] });
+  }
+  if (act === 'o') {
+    if (!rbBooking_(id)) return answer('Бронь не найдена');
+    answer();
+    return rbSendCopy_(id, chatId);
+  }
   if (act === 'x') { // подтверждение отмены
     const b = rbBooking_(id);
     if (!b) return answer('Бронь не найдена');
