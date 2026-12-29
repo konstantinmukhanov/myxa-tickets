@@ -2,7 +2,7 @@
  * MYXA · бот-напоминалка: бот для зрителей Studio MYXA.
  * Google Apps Script, привязанный к таблице «Запись на спектакль (Ответы)».
  *
- * Здесь — приём сообщений и команды: /start, /afisha, /my, /stop.
+ * Здесь — приём сообщений и команды: /start, /afisha, /my (она же — кнопка «🎟 Мои билеты» внизу), /stop.
  * Афиша, брони, билеты и сами напоминания — в «Бронь.gs» (таймер rbTick).
  *
  * /stop выключает напоминания: за сутки до спектакля и о сроке выкупа брони. /start или кнопка под ответом
@@ -11,7 +11,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const BOT_BUILD = 'версия 2 от 28.12.2026, 22:14'; // 20fd2580
+const BOT_BUILD = 'версия 2 от 29.12.2026, 19:12'; // b671e3ee
 
 const CONFIG = {
   // Куда писать по вопросам: ник, телефон или ссылка
@@ -127,11 +127,11 @@ function handleUpdate(u) {
   const text = String(msg.text || '').trim();
   if (/^\/start\b/.test(text)) return onStart(msg);
   if (/^\/stop\b/.test(text)) return onStop(msg);
-  if (/^\/my\b/.test(text)) return onMy(msg);
+  if (/^\/my\b/.test(text) || /мои билеты$/i.test(text)) return onMy(msg);
   if (/^\/afisha\b/.test(text)) return openAfisha(msg.chat.id) || send(msg.chat.id, NO_SHOWS);
   send(msg.chat.id, 'Я бот Studio MYXA: здесь афиша, ваши билеты и напоминания о спектаклях.\n' +
-    '/afisha — афиша, /my — мои билеты и записи, /stop — не присылать напоминания.\n\n' +
-    'Сообщения здесь никто не читает — по любым вопросам пишите нам: ' + CONFIG.CONTACT);
+    'Билеты и брони — кнопка «Мои билеты» внизу, афиша — кнопка слева от поля ввода, /stop — не присылать напоминания.\n\n' +
+    'Сообщения здесь никто не читает — по любым вопросам пишите нам: ' + CONFIG.CONTACT, menu_());
 }
 
 const NO_SHOWS = 'Ближайших спектаклей в афише пока нет.';
@@ -140,9 +140,26 @@ function onStart(msg) {
   dropAdminMenu_(msg.chat.id);
   const was = getSubscriber(msg.chat.id);
   saveSubscriber(msg, true);
-  if (was && !was.active) send(msg.chat.id, '🔔 Напоминания снова включены.');
-  if (sendBookings(msg.chat.id)) return openAfisha(msg.chat.id);
-  welcome(msg.chat.id);
+  const hello = was && !was.active ? '🔔 Напоминания снова включены.' : '🔔 Вы подключены к Studio MYXA.';
+  if (hasBookings_(msg.chat.id)) {
+    send(msg.chat.id, hello + ' Билеты и брони — кнопка «Мои билеты» внизу, афиша — кнопка слева от поля ввода.', menu_());
+    if (sendBookings(msg.chat.id)) return;
+  }
+  welcome(msg.chat.id, hello);
+}
+
+/** Постоянная кнопка «🎟 Мои билеты» («Бронь.gs»). Приходит с сообщением, у которого нет своих кнопок. */
+function menu_() {
+  return typeof rbMenu_ === 'function' ? { reply_markup: rbMenu_() } : {};
+}
+
+function hasBookings_(chatId) {
+  try {
+    return typeof rbMine_ === 'function' && rbMine_(String(chatId)).length > 0;
+  } catch (err) {
+    console.error(err && err.stack || err);
+    return false;
+  }
 }
 
 /** Раньше у организаторов было своё меню с /cancel. Кто его получил — один раз возвращаем общее. */
@@ -165,18 +182,18 @@ function openAfisha(chatId) {
   }
 }
 
-/** Приветствие, когда у человека нет ни билетов, ни записей: одно сообщение, под ним кнопка афиши. */
-function welcome(chatId) {
-  let url = '';
+/** Приветствие, когда у человека нет ни билетов, ни записей: сообщение с постоянной кнопкой, за ним — афиша. */
+function welcome(chatId, hello) {
+  let some = false;
   try {
-    if (typeof rbShows_ === 'function' && rbShows_(true).length) url = rbAppUrl_();
+    some = typeof rbShows_ === 'function' && rbShows_(true).length > 0;
   } catch (err) {
     console.error(err && err.stack || err);
   }
-  send(chatId, '🔔 Вы подключены к Studio MYXA. Билетов и записей на ближайшие спектакли у вас пока нет.\n\n' +
-    (url ? 'Выберите спектакль в афише — билет и напоминание придут сюда.' : NO_SHOWS) +
-    '\n\n/my — мои билеты и записи, /stop — не присылать напоминания.',
-    url ? { reply_markup: { inline_keyboard: [[{ text: '🎭 Открыть афишу', web_app: { url: url } }]] } } : {});
+  send(chatId, hello + ' Билетов и записей на ближайшие спектакли у вас пока нет.\n\n' +
+    (some ? 'Выберите спектакль в афише — билет и напоминание придут сюда. Все билеты и брони потом — по кнопке «Мои билеты» внизу.' : NO_SHOWS) +
+    '\n\n/stop — не присылать напоминания.', menu_());
+  if (some) openAfisha(chatId);
 }
 
 /** Брони и билеты из афиши («Бронь.gs»). true — если они есть и сообщение ушло. Сбой здесь не мешает остальному ответу. */
@@ -191,10 +208,10 @@ function sendBookings(chatId) {
 
 function onMy(msg) {
   const sub = getSubscriber(msg.chat.id);
-  if (!sub) return onStart(msg);
+  if (!sub) saveSubscriber(msg, true);                   // бронировал в афише, боту ещё ничего не писал
   if (sendBookings(msg.chat.id)) return;                 // о выключенных напоминаниях там тоже сказано
   send(msg.chat.id, 'Пока у вас нет билетов и записей на ближайшие спектакли.' +
-    (sub.active ? '' : '\n\nНапоминания сейчас выключены. Включить — /start.'));
+    (!sub || sub.active ? '' : '\n\nНапоминания сейчас выключены. Включить — /start.'), menu_());
   openAfisha(msg.chat.id);
 }
 
@@ -214,7 +231,7 @@ function onCallback(q) {
   tg('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
   if (kind === 'on') {                                   // «Вернуть напоминания»
     saveSubscriber({ chat: { id: chatId }, from: q.from || {} }, true);
-    return send(chatId, '🔔 Напоминания снова включены.');
+    return send(chatId, '🔔 Напоминания снова включены.', menu_());
   }
   // кнопки прежней версии, под записями через Google Формы
   send(chatId, 'Эта кнопка больше не работает. Спектакли, билеты и отмена записи теперь в афише.');

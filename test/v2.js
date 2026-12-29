@@ -57,8 +57,8 @@ ok('настройка: «Спектакли», новые колонки, кн�
   ].forEach((r) => S.sheets['Показы'].appendRow(r));
   const n = mark();
   rbSetup();
-  assert.strictEqual(S.sheets['Брони'].getMaxColumns(), 27);
-  assert.deepStrictEqual(S.sheets['Брони'].rows[0].slice(21), ['Подарок', 'Тип', 'Канал', 'Email', 'Телефон или ник', 'Ключ ссылки']);
+  assert.strictEqual(S.sheets['Брони'].getMaxColumns(), 28);
+  assert.deepStrictEqual(S.sheets['Брони'].rows[0].slice(21), ['Подарок', 'Тип', 'Канал', 'Email', 'Телефон или ник', 'Ключ ссылки', 'Картинки билетов']);
   const menu = since(n, RB_TOKEN, 'setChatMenuButton')[0].payload;
   assert(menu.menu_button.text === 'Афиша' && menu.menu_button.web_app.url.includes('/book/?api=') && !menu.chat_id);
   assert(since(n, RB_TOKEN, 'setMyCommands')[0].payload.commands.some((c) => c.command === 'afisha'));
@@ -248,12 +248,16 @@ ok('прошли по билету — отменить запись уже не
   assert.strictEqual(booking(going)[12], 'записан');
 });
 
-ok('/my: запись за донат — без суммы и просьбы выкупить', () => {
+ok('«Мои билеты»: запись за донат — сразу билет с «Не приду»', () => {
   at('20.01.2027 17:55');
   const n = mark();
   assert(rbSendMine_('903'));
-  const p = since(n, RB_TOKEN, 'sendMessage')[0].payload;
-  assert(p.text.includes('💛 Вход за донат') && !/дин\.|выкуп/.test(p.text), p.text);
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').length, 0);
+  const p = since(n, RB_TOKEN, 'sendPhoto').pop().payload;
+  const own = rows('Брони').find((r) => String(r[5]) === '903' && r[12] === 'записан');
+  const type = ticket(own[18])[2]; // «донат (на N)»
+  assert(p.photo.startsWith('big') && p.caption.includes('билет на ' + type.match(/\d+/)[0] + ' человек') && Number(own[10]) === Number(type.match(/\d+/)[0]), p.caption + ' / ' + type + ' / ' + own[10]);
+  assert.strictEqual(p.reply_markup.inline_keyboard[0][0].text, 'Не приду');
 });
 
 ok('после показа: закрыли — бот спросил сумму донатов, записал её и показал в отчёте', () => {

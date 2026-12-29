@@ -138,6 +138,7 @@ function install() {
       }
       if (blocked && tok === state.props.BOT_TOKEN) return { getContentText: () => JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked' }) };
       if (method === 'sendMessage') result = { message_id: state.tg.length };
+      if (method === 'sendPhoto') result = { message_id: state.tg.length, photo: [{ file_id: 'small' + state.tg.length }, { file_id: 'big' + state.tg.length }] };
       if (state.tgResults[method]) return { getContentText: () => JSON.stringify(state.tgResults[method]) };
       return { getContentText: () => JSON.stringify({ ok: true, result }) };
     },

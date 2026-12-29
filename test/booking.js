@@ -136,8 +136,10 @@ ok('бронь: зрителю подтверждение от напомина�
   assert.deepStrictEqual([row[2], row[3], row[4], row[5], row[6], row[8], row[10], row[11], row[12], row[19]],
     ['F-2812-16', 'Анна', '@anna_p', '901', 1, 1, 4, 7100, 'ждёт оплаты', 'meta']);
   const toViewer = since(n, RB_TOKEN, 'sendMessage');
-  assert.strictEqual(toViewer.length, 1);
+  assert.strictEqual(toViewer.length, 2);
   const msg = toViewer[0].payload;
+  assert.strictEqual(toViewer[1].payload.text, 'Все ваши билеты и брони — по кнопке «🎟 Мои билеты» внизу.');
+  assert.deepStrictEqual(toViewer[1].payload.reply_markup, { keyboard: [[{ text: '🎟 Мои билеты' }]], resize_keyboard: true, is_persistent: true });
   assert.strictEqual(String(msg.chat_id), '901');
   assert(msg.text.startsWith('Здравствуйте, Анна! Вы забронировали билеты на «Финдус и Рождество», понедельник, 28 декабря, в 16:00.'), msg.text);
   assert(msg.text.includes('4 места, <b>7 100 дин.</b>') && msg.text.includes('до <b>ср, 23 декабря в 12:00</b>'));
@@ -263,6 +265,16 @@ ok('Ксения не может выкупать, Настя — да: биле
   const photos = since(n, RB_TOKEN, 'sendPhoto');
   assert.strictEqual(photos.length, 2);
   assert.strictEqual(photos[0].payload.photo.kind, 'png-ticket');
+  assert(photos.every((p) => JSON.parse(p.payload.reply_markup).is_persistent), 'с билетом приходит постоянная кнопка');
+  // «Мои билеты» присылает те же картинки сразу, без новой сборки; перенесли показ — старые картинки не годятся
+  const saved = JSON.parse(booking(annaId)[27]);
+  assert.deepStrictEqual(Object.keys(saved.ids), codes);
+  assert(Object.values(saved.ids).every((x) => x.startsWith('big')), 'крупный размер');
+  const again = mark();
+  assert(rbSendTicketsAgain_(rbBooking_(annaId), tkShow_('F-2812-16'), rbStart_(tkShow_('F-2812-16')), '901'));
+  assert.deepStrictEqual(since(again, RB_TOKEN, 'sendPhoto').map((p) => p.payload.photo), codes.map((c) => saved.ids[c]));
+  assert.deepStrictEqual(since(again, RB_TOKEN, 'sendPhoto').map((p) => !!p.payload.reply_markup), [false, true], 'карта — под последним');
+  assert.deepStrictEqual(rbPhotoIds_(rbBooking_(annaId), tkShow_('F-3012-16')), {});
   assert.strictEqual(photos[1].payload.caption, 'Финдус и Рождество · 28.12, 16:00 · билет на 3 человек · код ' + codes[1].slice(0, 4) + '-' + codes[1].slice(4));
   // в копии макета: два слайда, метки заменены, QR вставлен, копия в корзине
   const copy = Object.values(S.files).find((f) => f.title && f.title.startsWith('Билеты Telegram'));

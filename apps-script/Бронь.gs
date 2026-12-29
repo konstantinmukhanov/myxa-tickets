@@ -18,13 +18,13 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 29.12.2026, 11:18'; // ffa18ccd
+const RB_BUILD = 'версия 2 от 29.12.2026, 19:12'; // b2d0c9b6
 
 const RB = {
   SHEET: 'Брони',
   HEADERS: ['ID', 'Создана', 'Показ', 'Имя', 'Ник', 'chat_id', 'На 1', 'На 2', 'На 3', 'На 4', 'Мест', 'Сумма, дин.', 'Статус',
     'Оплатить до', 'Напомнили о сроке', 'Напомнили накануне', 'Закрыл', 'Закрыта', 'Коды билетов', 'Источник', 'Сообщения команде', 'Подарок',
-    'Тип', 'Канал', 'Email', 'Телефон или ник', 'Ключ ссылки'],
+    'Тип', 'Канал', 'Email', 'Телефон или ник', 'Ключ ссылки', 'Картинки билетов'],
   SHEET_PLAYS: 'Спектакли',
   PLAYS_HEADERS: ['Спектакль', 'Картинка', 'Описание', 'Длительность', 'Возраст'],
   STATUS: { WAIT: 'ждёт оплаты', PAID: 'выкуплена', EXPIRED: 'истекла', CANCELLED: 'отменена', GOING: 'записан' }, // GOING — запись за донат, билет уже выдан
@@ -38,6 +38,7 @@ const RB = {
   RATE_PER_10MIN: 6,        // попыток брони с одного аккаунта за 10 минут
   SITE_URL: 'https://konstantinmukhanov.github.io/myxa-tickets/', // на тестовом стенде — свойство RB_SITE_URL
   APP_SHORT_NAME: 'afisha',
+  MY_BUTTON: '🎟 Мои билеты', // постоянная кнопка в боте зрителей
   CONTACT: { name: 'Анастасии', nick: 'mukhanova_illustrator' }, // кому зритель пишет о выкупе, если у показа не указан свой контакт
   HOWTO: 'на домофоне MUKHANOV, поднимайтесь на последний этаж',
   MAP_QUERY: 'Maksima Gorkog 53, Novi Sad',
@@ -55,7 +56,7 @@ const RB = {
 const RB_B = {
   id: 0, created: 1, show: 2, name: 3, nick: 4, chat: 5, n1: 6, n2: 7, n3: 8, n4: 9, seats: 10, sum: 11, status: 12,
   deadline: 13, remDeadline: 14, remDay: 15, closedBy: 16, closedAt: 17, codes: 18, src: 19, staffMsgs: 20, gift: 21,
-  kind: 22, channel: 23, email: 24, contact: 25, key: 26,
+  kind: 22, channel: 23, email: 24, contact: 25, key: 26, photos: 27,
 };
 
 // билет на k человек → тип в листе «Билеты» и цена из «Показов»
@@ -331,6 +332,7 @@ function rbBookings_() {
       email: String(r[RB_B.email] || ''),
       contact: String(r[RB_B.contact] || ''),
       key: String(r[RB_B.key] || ''),
+      photos: String(r[RB_B.photos] || ''), // file_id картинок, чтобы прислать билет ещё раз (rbPhotoIds_)
     };
   }).filter(function (b) { return b.id; });
 }
@@ -635,6 +637,10 @@ function rbCreate_(who, req) {
         : { ok: false, error: 'write', message: 'Бот не может вам написать. Разрешите сообщения от бота и попробуйте ещё раз.' };
     }
   }
+  // под подтверждением — кнопки Анастасии и отмены, поэтому постоянная кнопка приходит отдельно; у записи за донат она придёт с билетом
+  if (b.channel === 'tg' && b.kind !== 'donate' && rbMine_(b.chat).length === 1) {
+    rbTg_('sendMessage', { chat_id: b.chat, text: 'Все ваши билеты и брони — по кнопке «' + RB.MY_BUTTON + '» внизу.', reply_markup: rbMenu_() });
+  }
   rbNotifyTeamNew_(b, show, start);
   if (b.kind === 'donate') tkEnqueue_({ kind: 'rbtickets', chatId: (tkAdmins_()[0] || {}).id || '', id: b.id, by: 'афиша' });
   return {
@@ -696,26 +702,44 @@ function rbCancelByViewer_(chat, id) {
 }
 
 /**
- * Кнопки зрителя под сообщениями бота-напоминалки: «Не приду» по записи за донат.
+ * Кнопки зрителя в боте-напоминалке: v — открыть бронь из списка «Мои билеты»; no → noo — отменить бронь или запись за донат, stay — передумал.
  * Вызывается из onCallback в «Бот.gs» (данные начинаются с «rb|»).
  */
 function rbViewerCallback_(q) {
   const parts = String(q.data || '').split('|');
+  const act = parts[1];
   const chat = String(q.message.chat.id);
+  const say = function (text) { return rbTg_('sendMessage', { chat_id: chat, text: text }); };
   const mark = function (rows) {
     return rbTg_('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: rows } });
   };
   const b = rbBooking_(parts[2]);
-  if (!b || b.channel !== 'tg' || b.chat !== chat || b.status !== RB.STATUS.GOING) {
-    mark([]);
-    return rbTg_('sendMessage', { chat_id: chat, text: 'Эта запись уже не действует.' });
+  const mine = b && b.channel === 'tg' && b.chat === chat && rbIsLive_(b);
+  if (act === 'v') {
+    const show = mine ? tkShow_(b.show) : null;
+    const start = show ? rbStart_(show) : null;
+    if (!start) return say('Эта бронь уже не действует.');
+    if (rbNowMs_() > start.getTime() + 6 * 3600e3) return say('Этот спектакль уже прошёл.');
+    return rbSendCard_({ b: b, show: show, start: start }, chat);
   }
-  if (parts[1] === 'no') return mark([[{ text: 'Да, не приду', callback_data: 'rb|noo|' + b.id }], [{ text: 'Нет, приду', callback_data: 'rb|stay|' + b.id }]]);
-  if (parts[1] === 'stay') return mark(rbGoingRows_(b, tkShow_(b.show)));
-  if (parts[1] !== 'noo') return;
+  if (!mine) {
+    mark([]);
+    return say('Эта запись уже не действует.');
+  }
+  if (b.status === RB.STATUS.PAID) { // кнопка осталась под старой карточкой, а бронь уже выкупили
+    mark([]);
+    return say(b.gift ? 'Это подарок — если не придёте, напишите нам.' : 'Бронь уже выкуплена — по возврату напишите нам.');
+  }
+  const wait = b.status === RB.STATUS.WAIT;
+  if (act === 'no') {
+    return mark([[{ text: wait ? 'Да, отменить бронь' : 'Да, не приду', callback_data: 'rb|noo|' + b.id }],
+      [{ text: wait ? 'Нет, оставить' : 'Нет, приду', callback_data: 'rb|stay|' + b.id }]]);
+  }
+  if (act === 'stay') return mark(wait ? rbWaitRows_(b, tkShow_(b.show)) : rbGoingRows_(b, tkShow_(b.show)));
+  if (act !== 'noo') return;
   const r = rbCancelByViewer_(chat, b.id);
   mark([]);
-  if (!r.ok) rbTg_('sendMessage', { chat_id: chat, text: r.message });
+  if (!r.ok) say(r.message);
 }
 
 /** Ряды кнопок под билетом за донат. */
@@ -1335,21 +1359,99 @@ function rbMine_(chatId, all) {
     .sort(function (a, c) { return a.start - c.start; });
 }
 
-/** Для /my и /start: прислать человеку его брони и билеты. false — если показывать нечего или сообщение не ушло. */
+/** «🎟 Мои билеты», /my и /start: билеты и брони человека — списком с кнопками, а если что-то одно — сразу его. false — если показывать нечего или сообщение не ушло. */
 function rbSendMine_(chatId) {
   const list = rbMine_(chatId);
   if (!list.length) return false;
-  const waiting = list.some(function (x) { return x.b.status === RB.STATUS.WAIT; });
-  const going = list.some(function (x) { return x.b.status === RB.STATUS.GOING; });
-  const ready = list.some(function (x) { return x.b.status !== RB.STATUS.WAIT; });
-  const kb = (waiting ? rbContactKeyboard_(list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; }).map(function (x) { return x.show; })) : [])
-    .concat(waiting || going ? [[{ text: 'Мои брони · отменить', web_app: { url: rbAppUrl_('my') } }]] : [])
-    .concat(ready ? rbMapKeyboard_(list.filter(function (x) { return x.b.status !== RB.STATUS.WAIT; }).map(function (x) { return x.show; })).inline_keyboard : []);
+  if (list.length === 1) return rbSendCard_(list[0], chatId); // выбирать не из чего — показываем сразу
+  const waits = function (x) { return x.b.status === RB.STATUS.WAIT; };
+  const order = list.filter(function (x) { return !waits(x); }).concat(list.filter(waits));
   const r = rbTg_('sendMessage', {
     chat_id: String(chatId), text: rbTextMine_(list), parse_mode: 'HTML', disable_web_page_preview: true,
-    reply_markup: { inline_keyboard: kb },
+    reply_markup: { inline_keyboard: order.slice(0, 50).map(function (x) {
+      return [{
+        text: (waits(x) ? '⏳ ' : '🎟 ') + tkShortDate_(x.show.date) + ' ' + x.show.time + ' · ' + x.show.title + ' · ' + rbSeatsWord_(x.b.seats),
+        callback_data: 'rb|v|' + x.b.id,
+      }];
+    }) },
   });
   return !!(r && r.ok);
+}
+
+/** Постоянная кнопка «🎟 Мои билеты» под полем ввода у зрителя; афиша — синяя кнопка слева от поля. */
+function rbMenu_() {
+  return { keyboard: [[{ text: RB.MY_BUTTON }]], resize_keyboard: true, is_persistent: true };
+}
+
+/** Открыть одну бронь: ждёт выкупа — карточка со сроком и кнопками, остальное — картинки билетов ещё раз. */
+function rbSendCard_(x, chatId) {
+  if (x.b.status !== RB.STATUS.WAIT) return rbSendTicketsAgain_(x.b, x.show, x.start, chatId);
+  const r = rbTg_('sendMessage', {
+    chat_id: String(chatId), text: rbTextWait_(x.b, x.show, x.start), parse_mode: 'HTML', disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: rbWaitRows_(x.b, x.show) },
+  });
+  return !!(r && r.ok);
+}
+
+function rbWaitRows_(b, show) {
+  return rbContactKeyboard_([show]).concat([[{ text: 'Отменить бронь', callback_data: 'rb|no|' + b.id }]]);
+}
+
+/** Подпись под картинкой билета. */
+function rbCaption_(show, it) {
+  return show.title + ' · ' + tkShortDate_(show.date) + ', ' + show.time + ' · билет ' + rbForWhom_(it.persons) + ' · код ' + tkPretty_(it.code);
+}
+
+function rbItems_(b) {
+  return b.codes.map(function (c) {
+    const tk = tkFindTicket_(c);
+    return { code: c, persons: tk ? tkPersons_(tk.type) : 1 };
+  });
+}
+
+/** Для какого показа собраны картинки: перенесли зрителя — на старых картинках чужая дата, их не присылаем. */
+function rbPhotoMark_(show) {
+  return [show.code, show.date, show.time].join(' ');
+}
+
+/** { код билета: file_id } — картинки, которые Telegram уже хранит. */
+function rbPhotoIds_(b, show) {
+  try {
+    const p = JSON.parse(b.photos || '{}');
+    return p.mark === rbPhotoMark_(show) ? p.ids || {} : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+/** Прислать билеты ещё раз. Готовая картинка уходит сразу; если её нет — простой QR с той же подписью. */
+function rbSendTicketsAgain_(b, show, start, chatId) {
+  const items = rbItems_(b);
+  if (!items.length) return !!rbTg_('sendMessage', { chat_id: String(chatId), text: 'Билет ещё готовится, пришлём его сюда через пару минут.' }).ok;
+  const ids = rbPhotoIds_(b, show);
+  const rows = b.status === RB.STATUS.GOING ? rbGoingRows_(b, show) : rbMapKeyboard_([show]).inline_keyboard;
+  let done = true;
+  items.forEach(function (it, i) {
+    const markup = i === items.length - 1 ? { inline_keyboard: rows } : null;
+    const caption = rbCaption_(show, it);
+    if (ids[it.code]) {
+      const p = { chat_id: String(chatId), photo: ids[it.code], caption: caption };
+      if (markup) p.reply_markup = markup;
+      if (rbTg_('sendPhoto', p).ok) return;
+    }
+    let r = null;
+    try {
+      r = rbSendPhoto_(chatId, tkQrBlobs_([it.code])[0], caption, markup);
+    } catch (err) {
+      console.error(err && err.stack ? err.stack : err);
+    }
+    if (r && r.ok) return;
+    // картинка не ушла совсем: на входе код можно ввести вручную
+    const p = { chat_id: String(chatId), text: caption + '\n\nКартинка сейчас не открывается. Назовите этот код на входе.' };
+    if (markup) p.reply_markup = markup;
+    if (!rbTg_('sendMessage', p).ok) done = false;
+  });
+  return done;
 }
 
 /** Для /start, /my и /afisha: сообщение с кнопкой «Открыть афишу». Если в афише пусто — ничего не шлём и возвращаем false. */
@@ -1711,19 +1813,28 @@ function rbNoNickNote_(b) {
 
 /** Список броней и билетов человека (ответ на /my и /start). */
 function rbTextMine_(list) {
-  const waiting = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
-  return '🎟 <b>Ваши билеты</b>\n\n' + list.map(function (x) {
-    return '«' + tkEsc_(x.show.title) + '» — ' + rbWhen_(x.start) + '\n' +
-      rbList_(x.b) + (x.b.gift || x.b.kind === 'donate' ? '' : ', ' + tkMoney_(x.b.sum) + ' дин.') + '\n' +
-      (x.b.status === RB.STATUS.GOING ? '💛 Вход за донат. Билет с QR — в этом чате, покажите его на входе.'
-        : x.b.status === RB.STATUS.PAID
-        ? (x.b.gift ? '🎁 Подарок.' : '✅ Выкуплено.') + ' Билет с QR — в этом чате, покажите его на входе.'
-        : '⏳ Забронировано, выкупить до <b>' + rbWhen_(x.b.deadline) + '</b>.');
-  }).join('\n\n') + '\n\n' +
-    (waiting.length
-      ? 'Чтобы выкупить билеты наличными, ' + (waiting.length === 1 ? rbAsk_(waiting[0].b, ' — договоримся о встрече') : 'напишите нам — кнопки ниже.') + rbNoNickNote_(waiting[0].b)
-      : rbMuted_(list[0].b) ? '' : 'Накануне спектакля пришлю напоминание с адресом.') +
-    (rbMuted_(list[0].b) ? (waiting.length ? '\n\n' : '') + rbMutedText_(list[0].b) : '');
+  const line = function (x) {
+    const wait = x.b.status === RB.STATUS.WAIT;
+    return '«' + tkEsc_(x.show.title) + '» — ' + rbWhen_(x.start) + '\n' + rbList_(x.b) + ', ' + rbMoney_(x.b) +
+      (wait ? '\nвыкупить до <b>' + rbWhen_(x.b.deadline) + '</b>' : '');
+  };
+  const wait = list.filter(function (x) { return x.b.status === RB.STATUS.WAIT; });
+  const ready = list.filter(function (x) { return x.b.status !== RB.STATUS.WAIT; });
+  return [
+    ready.length ? '🎟 <b>Ваши билеты</b>\n\n' + ready.map(line).join('\n\n') : '',
+    wait.length ? '⏳ <b>Брони, ждут оплаты</b>\n\n' + wait.map(line).join('\n\n') : '',
+    'Нажмите на кнопку ниже — пришлю ' + (!wait.length ? 'билет с QR.' : !ready.length ? 'бронь.' : 'билет с QR или бронь.'),
+    rbMuted_(list[0].b) ? rbMutedText_(list[0].b) : '',
+  ].filter(String).join('\n\n');
+}
+
+/** Карточка брони, которая ждёт выкупа. */
+function rbTextWait_(b, show, start) {
+  return '⏳ <b>Бронь, ждёт оплаты</b>\n\n«' + tkEsc_(show.title) + '» — ' + rbWhen_(start) + '\n' +
+    rbList_(b) + ' — ' + rbSeatsWord_(b.seats) + ', <b>' + tkMoney_(b.sum) + ' дин.</b>\n' +
+    'Выкупить до <b>' + rbWhen_(b.deadline) + '</b>\n\n' +
+    'Чтобы выкупить билеты наличными, ' + rbAsk_(b, ' — договоримся о встрече') + rbNoNickNote_(b) +
+    (rbMuted_(b) ? '\n\n' + rbMutedText_(b) : '');
 }
 
 function rbTextDeadline_(b, show, start) {
@@ -1778,10 +1889,7 @@ function rbSendTickets_(job) {
   const show = tkShow_(b.show);
   if (!show) throw new Error('показ ' + b.show + ' не найден.');
   const start = rbStart_(show);
-  const items = b.codes.map(function (c) {
-    const tk = tkFindTicket_(c);
-    return { code: c, persons: tk ? tkPersons_(tk.type) : 1 };
-  });
+  const items = rbItems_(b);
   const late = rbNowMs_() >= rbDayBeforeAt_(start).getTime();
   const donate = b.kind === 'donate';
   const mail = b.channel === 'email';
@@ -1819,11 +1927,18 @@ function rbSendTickets_(job) {
     }));
     if (!res.ok) throw fail('письмо с билетами не ушло', res);
   } else {
+    const ids = {};
     items.forEach(function (it, i) {
-      const caption = show.title + ' · ' + tkShortDate_(show.date) + ', ' + show.time + ' · билет ' + rbForWhom_(it.persons) + ' · код ' + tkPretty_(it.code);
-      const r = rbSendPhoto_(b.chat, images[i], caption);
+      const r = rbSendPhoto_(b.chat, images[i], rbCaption_(show, it), rbMenu_());
       if (!r.ok) failed++;
+      const sizes = (r.result && r.result.photo) || [];
+      if (sizes.length) ids[it.code] = sizes[sizes.length - 1].file_id; // самый крупный размер
     });
+    try { // не записалось — «Мои билеты» пришлёт простой QR
+      rbSet_(rbBooking_(b.id), 'photos', JSON.stringify({ mark: rbPhotoMark_(show), ids: ids }));
+    } catch (err) {
+      console.error(err && err.stack ? err.stack : err);
+    }
   }
   const fresh = rbBooking_(b.id) || b; // пока отправляли, бронь могли отметить подарком
   const show2 = rbLabel_(show, start);
@@ -1955,10 +2070,11 @@ function rbTg_(method, payload) {
   }
 }
 
-function rbSendPhoto_(chatId, blob, caption) {
+function rbSendPhoto_(chatId, blob, caption, markup) {
   const token = PropertiesService.getScriptProperties().getProperty('BOT_TOKEN');
   const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendPhoto', {
-    method: 'post', payload: { chat_id: String(chatId), caption: caption || '', photo: blob }, muteHttpExceptions: true,
+    method: 'post', muteHttpExceptions: true,
+    payload: Object.assign({ chat_id: String(chatId), caption: caption || '', photo: blob }, markup ? { reply_markup: JSON.stringify(markup) } : {}),
   });
   try {
     return JSON.parse(res.getContentText());
