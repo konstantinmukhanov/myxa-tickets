@@ -146,7 +146,7 @@ ok('бронь: зрителю подтверждение от напомина�
   const team = since(n, TK_TOKEN, 'sendMessage');
   assert.deepStrictEqual(team.map((c) => String(c.payload.chat_id)).sort(), ['111', '112'], 'Константин и Настя, без Ксении');
   assert(team[0].payload.text.includes('Анна @anna_p') && team[0].payload.text.includes('Свободно ещё: 22 из 26'));
-  assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard.slice(0, 2).map((r) => r.map((b) => b.callback_data)), [['rb|ok|' + annaId, 'rb|g|' + annaId], ['rb|x|' + annaId]]);
+  assert.deepStrictEqual(team[0].payload.reply_markup.inline_keyboard.slice(0, 2).map((r) => r.map((b) => b.callback_data)), [['rb|ok|' + annaId, 'rb|g|' + annaId], ['rb|e|' + annaId, 'rb|x|' + annaId]]);
   assert.strictEqual(team[0].payload.reply_markup.inline_keyboard[2][0].url, 'https://t.me/anna_p');
   assert.strictEqual(team[0].payload.text.split('\n')[0], '<b>🎫 Бронь · Финдус и Рождество, пн, 28 декабря в 16:00</b>', 'первая строка целиком жирная');
   assert.deepStrictEqual(team[0].payload.text.split('\n').map((l) => (l ? 1 : 0)), [1, 1, 0, 1, 1, 0, 1], 'показ и зритель, билеты и срок, свободные места — через пустую строку');
@@ -605,7 +605,7 @@ ok('«🎫 Брони» кнопками: копия брони, выкуп из
   botBtn(KOSTYA, 'rb|o|' + pid);
   const copy = lastTo(TK_TOKEN, 'sendMessage', 111).payload;
   assert(copy.text.startsWith('<b>🎫 Бронь · Финдус и Рождество, ср, 30 декабря в 16:00</b>\nПётр @petr') && /Свободно ещё: \d+ из 26$/.test(copy.text), copy.text);
-  assert.deepStrictEqual(copy.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✅ Выкуплено', '🎁 Подарить', '✖ Отменить', 'Написать зрителю']);
+  assert.deepStrictEqual(copy.reply_markup.inline_keyboard.flat().map((b) => b.text), ['✅ Выкуплено', '🎁 Подарить', '⏳ Продлить', '✖ Отменить', 'Написать зрителю']);
   const one = msgs();
   assert.strictEqual(one.length, 3);
   // ещё раз — прежняя копия удаляется, первые сообщения остаются
@@ -645,6 +645,73 @@ ok('«🎫 Брони» кнопками: копия брони, выкуп из
   assert(gone.text.endsWith('<b>✖ Отменена — Настя</b>') && !gone.reply_markup.inline_keyboard.length, gone.text);
   botBtn(KSENIA, 'rb|o|' + pid);
   assert.strictEqual(answerText(), 'Брони ведут Константин и Настя');
+});
+
+ok('продлить бронь: только админ, новый срок зрителю и команде, напоминание заново, двойное нажатие не продлевает дважды', () => {
+  at('28.12.2026 12:00');
+  const VERA = { id: 983, first_name: 'Вера', username: 'vera_v' };
+  const r = rb(VERA, { action: 'book', show: 'F-3012-16', name: 'Вера', n: { 1: 1 } });
+  assert(r.ok, JSON.stringify(r));
+  const id = r.booking.id;
+  const buttons = (chat) => lastTo(TK_TOKEN, 'sendMessage', chat).payload.reply_markup.inline_keyboard.flat().map((b) => b.text);
+  assert(buttons(111).includes('⏳ Продлить') && !buttons(112).includes('⏳ Продлить'), 'кнопка только у админа');
+  botBtn(NASTYA, 'rb|e|' + id);
+  assert.strictEqual(answerText(), 'Продлевают бронь только администраторы');
+  botBtn(NASTYA, 'rb|ee|' + id + '|' + Math.floor(rbStart_(tkShow_('F-3012-16')).getTime() / 60e3));
+  assert.strictEqual(answerText(), 'Продлевают бронь только администраторы');
+  const till = () => rbWhen_(rbBooking_(id).deadline);
+  assert.strictEqual(till(), 'вт, 29 декабря в 12:00');
+  // сработало напоминание о сроке, после него продлеваем
+  at('29.12.2026 09:30');
+  rbTick();
+  assert.strictEqual(booking(id)[14], 'да');
+  const menu = () => { botBtn(KOSTYA, 'rb|e|' + id, 900); return tg(TK_TOKEN, 'editMessageReplyMarkup').pop().payload.reply_markup.inline_keyboard.map((x) => x[0]); };
+  let m = menu();
+  assert.deepStrictEqual(m.map((b) => b.text), ['На 3 часа — до вт, 29 декабря в 15:00', 'На сутки — до ср, 30 декабря в 12:00',
+    'За 2 часа до показа — до ср, 30 декабря в 14:00', 'До начала показа — до ср, 30 декабря в 16:00', '← Назад']);
+  assert(m.every((b) => Buffer.byteLength(b.callback_data) <= 64));
+  let n = mark();
+  botBtn(KOSTYA, m[1].callback_data, 900);
+  assert.strictEqual(answerText(), 'Продлена до ср, 30 декабря в 12:00');
+  assert.strictEqual(till(), 'ср, 30 декабря в 12:00');
+  const told = since(n, RB_TOKEN, 'sendMessage');
+  assert.deepStrictEqual(told.map((c) => String(c.payload.chat_id)), ['983']);
+  assert(told[0].payload.text.startsWith('Мы продлили вашу бронь на «Финдус и Рождество» ср, 30 декабря в 16:00. Теперь она действует до <b>ср, 30 декабря в 12:00</b>.'), told[0].payload.text);
+  const edits = since(n, TK_TOKEN, 'editMessageText').map((c) => c.payload);
+  assert(edits.length === 2 && edits.every((e) => e.text.includes('Выкупить до ср, 30 декабря в 12:00') && e.text.includes('⏳ Продлена до ср, 30 декабря в 12:00 — Константин')));
+  const has = (e) => e.reply_markup.inline_keyboard.flat().some((b) => b.text === '⏳ Продлить');
+  assert.deepStrictEqual(edits.map((e) => [String(e.chat_id), has(e)]).sort(), [['111', true], ['112', false]]);
+  assert.deepStrictEqual(rows('Билеты · журнал').pop().slice(3, 7), ['бронь', id, 'F-3012-16', 'продлена']);
+  // та же кнопка ещё раз — срок не меняется, зрителю второй раз не пишем
+  n = mark();
+  botBtn(KOSTYA, m[1].callback_data, 900);
+  assert.strictEqual(answerText(), 'Бронь уже действует до ср, 30 декабря в 12:00');
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').length, 0);
+  // прежний срок прошёл — бронь на месте; перед новым напоминаем снова
+  at('29.12.2026 12:10');
+  rbTick();
+  assert.strictEqual(booking(id)[12], 'ждёт оплаты');
+  at('30.12.2026 09:10');
+  n = mark();
+  rbTick();
+  assert(since(n, RB_TOKEN, 'sendMessage').some((c) => String(c.payload.chat_id) === '983' && c.payload.text.includes('действует до <b>ср, 30 декабря в 12:00</b>')));
+  // до начала показа: дальше продлевать некуда, в момент начала бронь снимается без «купите на входе»
+  m = menu();
+  assert.deepStrictEqual(m.map((b) => b.text.split(' — ')[0]), ['На 3 часа', 'За 2 часа до показа', 'До начала показа', '← Назад']);
+  botBtn(KOSTYA, m[2].callback_data, 900);
+  assert.strictEqual(till(), 'ср, 30 декабря в 16:00');
+  botBtn(KOSTYA, 'rb|e|' + id, 900);
+  assert.strictEqual(answerText(), 'Продлить некуда: бронь уже действует до начала показа');
+  botBtn(KOSTYA, 'rb|ee|' + id + '|' + (Math.floor(NOW / 60e3) + 9999));
+  assert.strictEqual(answerText(), 'Этот срок уже не подходит, откройте «Продлить» заново');
+  at('30.12.2026 16:00');
+  n = mark();
+  rbTick();
+  assert.strictEqual(booking(id)[12], 'истекла');
+  const gone = since(n, RB_TOKEN, 'sendMessage').find((c) => String(c.payload.chat_id) === '983').payload.text;
+  assert(gone.endsWith('не были выкуплены до ср, 30 декабря в 16:00.'), gone);
+  botBtn(KOSTYA, 'rb|e|' + id);
+  assert.strictEqual(answerText(), 'Бронь уже снята по сроку');
 });
 
 console.info('\nБронь: все проверки пройдены: ' + passed);
