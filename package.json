@@ -5,7 +5,7 @@
   "description": "Бумажные билеты Studio MYXA: служебный Telegram-бот на Google Apps Script и QR-сканер",
   "scripts": {
     "test": "node stamp.js --check && node test/run.js && node test/booking.js && node test/bot.js && node test/v2.js && node test/roles.js",
-    "test:ui": "node test/ui.js && node test/ui-book.js"
+    "test:ui": "node test/ui.js && node test/ui-door.js && node test/ui-book.js"
   },
   "devDependencies": {
     "playwright": "^1.40.0"

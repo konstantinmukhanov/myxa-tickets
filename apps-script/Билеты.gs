@@ -19,7 +19,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const TK_BUILD = 'версия 2 от 29.12.2026, 09:53'; // 924644d5
+const TK_BUILD = 'версия 2 от 30.12.2026, 12:11'; // c860bbd1
 
 const TK = {
   SHEET_SHOWS: 'Показы',
@@ -921,6 +921,14 @@ function tkUndo_(member) {
       if (when < limit) break;
       const result = String(r[6]);
       if (result === 'отменено') break; // последнее действие уже отменено
+      if (/^бронь/.test(result) && typeof rbDoorUndo_ === 'function') { // бронь из списка на входе
+        const res = rbDoorUndo_(member, String(r[4]), result, String(r[7] || ''));
+        if (res.level === 'ok') {
+          log.getRange(from + i, 8).setValue(String(r[7] || '') + ' (отменено)');
+          tkLog_(member, 'отмена', String(r[4]), String(r[5]), 'отменено', result);
+        }
+        return res;
+      }
       if (['продан', 'подарен', 'прошёл', 'продан и прошёл', 'подарен и прошёл'].indexOf(result) < 0) continue;
       const t = tkFindTicket_(String(r[4]));
       if (!t) break;
@@ -981,11 +989,21 @@ function tkApi_(e) {
         return tkJson_({ ok: true, result: tkScan_(member, ['check', 'gift', 'door', 'doorgift'].indexOf(req.mode) >= 0 ? req.mode : 'sell',req.show || '', req.code) });
       case 'door_sale':
         return tkJson_({ ok: true, result: tkDoorSale_(member, req) });
+      case 'door_booking': {
+        const res = rbDoorBooking_(member, req);
+        const show = tkShow_(req.show);
+        const mine = show && tkCan_(member, 'scan', show);
+        return tkJson_({ ok: true, result: res, stats: mine ? tkStatsBrief_(show.code, show, member) : null, list: mine ? rbDoorList_(member, show) : null });
+      }
       case 'undo':
         return tkJson_({ ok: true, result: tkUndo_(member) });
-      case 'stats': {
+      case 'stats': { // list — вместе с бронями показа («Бронь.gs»)
         const show = tkShow_(req.show);
-        return tkJson_({ ok: true, stats: show && tkCan_(member, 'scan', show) ? tkStatsBrief_(show.code, show, member) : null });
+        const mine = show && tkCan_(member, 'scan', show);
+        return tkJson_({
+          ok: true, stats: mine ? tkStatsBrief_(show.code, show, member) : null,
+          list: mine && req.list && typeof rbDoorList_ === 'function' ? rbDoorList_(member, show) : null,
+        });
       }
       default:
         return tkJson_({ ok: false, error: 'unknown_action' });
@@ -1245,7 +1263,7 @@ function tkHelpText_(m) {
       '• <b>Подарок</b> — билет, который отдаёте бесплатно: место занято, в кассу не идёт;\n' : '') +
     '• <b>Контроль</b> — выберите показ и сканируйте билеты на входе;\n' +
     '• <b>Продажа на входе</b> — выберите показ: один скан — билет продан за наличные и человек сразу проходит ' +
-    '(уже проданный или подаренный билет просто пропускается). Бумажного билета нет — нажмите кнопку с ценой.' + (sell ? ' Переключатель «Подарить» — то же самое, но бесплатно.' : '') + '\n' +
+    '(уже проданный или подаренный билет просто пропускается). Бумажного билета нет — нажмите кнопку с ценой. Сверху — брони, которые ждут оплаты: нажмите на имя, «Оплатили, пропустить». Внизу, как и в «Контроле», — у кого билет есть, но ещё не пришли: можно пропустить без QR.' + (sell ? ' Переключатель «Подарить» — то же самое, но бесплатно.' : '') + '\n' +
     'Ошиблись — кнопка «Отменить последнее» в сканере (' + TK.UNDO_MINUTES + ' минут).\n\n' +
     '📋 Показы (/shows) — ' + (admin ? 'показы' : 'ваши показы') + ' и сколько продано.';
   if (!admin) {

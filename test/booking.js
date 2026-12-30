@@ -718,12 +718,15 @@ ok('продлить бронь: админ и сотрудник, новый с
   assert.strictEqual(answerText(), 'Продлить некуда: бронь уже действует до начала показа');
   botBtn(KOSTYA, 'rb|ee|' + id + '|' + (Math.floor(NOW / 60e3) + 9999));
   assert.strictEqual(answerText(), 'Этот срок уже не подходит, откройте «Продлить» заново');
-  at('30.12.2026 16:00');
+  // продлённая до начала держится ещё час: зрители опаздывают; потом снимается без сообщения
+  at('30.12.2026 16:50');
+  rbTick();
+  assert.strictEqual(booking(id)[12], 'ждёт оплаты');
+  at('30.12.2026 17:00');
   n = mark();
   rbTick();
   assert.strictEqual(booking(id)[12], 'истекла');
-  const gone = since(n, RB_TOKEN, 'sendMessage').find((c) => String(c.payload.chat_id) === '983').payload.text;
-  assert(gone.endsWith('не были выкуплены до ср, 30 декабря в 16:00.'), gone);
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').filter((c) => String(c.payload.chat_id) === '983').length, 0);
   botBtn(KOSTYA, 'rb|e|' + id);
   assert.strictEqual(answerText(), 'Бронь уже снята по сроку');
 });
@@ -762,6 +765,84 @@ ok('бронь закрыта по времени: команда брониру
   botBtn(KOSTYA, 'rb|xx|' + k.booking.id);
   at('30.12.2026 16:00');
   assert.strictEqual(rb(KOSTYA, { action: 'book', show: 'F-3012-16', name: 'Поздно', n: { 1: 1 } }).ok, false);
+});
+
+ok('на входе: брони списком — оплатили, подарили, отменили, пропустили без QR; отмена последнего', () => {
+  at('30.12.2026 13:40');
+  const scanner = (u, b) => JSON.parse(tkDoPost({ parameter: { tk: 'api' }, postData: { contents: JSON.stringify(Object.assign({ initData: initData(TK_TOKEN, u), show: 'F-3012-18' }, b)) } }).content);
+  const list = () => scanner(KOSTYA, { action: 'stats', list: 1 });
+  const door = (id, act, o) => scanner(KOSTYA, Object.assign({ action: 'door_booking', id, act }, o));
+  const undo = () => scanner(KOSTYA, { action: 'undo' }).result;
+  const tickets = (id) => rows('Билеты').filter((t) => t[5] === id);
+  const people = ['Аля', 'Боря', 'Вика', 'Гоша'].map((name, i) => ({ id: 990 + i, first_name: name, username: 'door_' + i }));
+  at('29.12.2026 12:00');
+  const ids = people.map((u) => { const r = rb(u, { action: 'book', show: 'F-3012-18', name: u.first_name, n: { 1: 1, 2: 1 } }); assert(r.ok, JSON.stringify(r)); return r.booking.id; });
+  const start = rbStart_(tkShow_('F-3012-18')).getTime() / 60e3;
+  ids.forEach((id) => botBtn(KOSTYA, 'rb|ee|' + id + '|' + start));
+  at('30.12.2026 17:50');
+  assert(!scanner(KOSTYA, { action: 'stats' }).list, 'старая страница списка не просит');
+  const before = list();
+  const mine = before.list.wait.filter((b) => ids.includes(b.id));
+  assert.deepStrictEqual(mine.map((b) => b.name), ['Аля', 'Боря', 'Вика', 'Гоша']);
+  assert.deepStrictEqual([mine[0].nick, mine[0].seats, mine[0].sum, mine[0].cancel, mine[0].what], ['@door_0', 3, 5600, true, '1 билет на 1 человека, 1 билет на 2 человек · 5 600 дин.']);
+  // оплатили: два билета сразу прошли, деньги — «на входе», зрителю ничего не пишем
+  let n = mark();
+  let r = door(ids[0], 'pay', { rid: 'p1' });
+  assert.deepStrictEqual([r.result.level, r.result.title], ['ok', 'Оплачено · 5 600 дин. · проходите']);
+  assert.deepStrictEqual([r.stats.inPersons - before.stats.inPersons, r.stats.cash - before.stats.cash, r.stats.doorCash - before.stats.doorCash], [3, 5600, 5600]);
+  assert(!r.list.wait.some((b) => b.id === ids[0]) && !r.list.paid.some((b) => b.id === ids[0]));
+  assert.deepStrictEqual(tickets(ids[0]).map((t) => [t[4], t[8], t[10]]), [['прошёл', 'Константин', 'Константин'], ['прошёл', 'Константин', 'Константин']]);
+  assert.strictEqual(booking(ids[0])[12], 'выкуплена');
+  assert.strictEqual(since(n, RB_TOKEN).length, 0);
+  assert(since(n, TK_TOKEN, 'editMessageText').length >= 2 && since(n, TK_TOKEN, 'editMessageText').every((c) => c.payload.text.includes('✅ Оплачено на входе — Константин')));
+  // повтор после обрыва связи и нажатие с другого телефона — второй раз не продаём
+  assert.strictEqual(door(ids[0], 'pay', { rid: 'p1' }).result.level, 'ok');
+  assert.strictEqual(door(ids[0], 'pay', { rid: 'p2' }).result.title, 'Уже выкуплена');
+  assert.strictEqual(tickets(ids[0]).length, 2);
+  rbTick();
+  assert(!since(n, RB_TOKEN, 'sendMessage').some((c) => String(c.payload.chat_id) === '990'), 'кто уже вошёл, тому не напоминаем');
+  // «Отменить последнее» возвращает бронь в ожидание
+  assert.strictEqual(undo().title, 'Оплата отменена');
+  assert(tickets(ids[0]).every((t) => t[4] === 'аннулирован'));
+  assert.deepStrictEqual([booking(ids[0])[12], booking(ids[0])[18]], ['ждёт оплаты', '']);
+  assert.strictEqual(list().stats.cash, before.stats.cash);
+  assert.strictEqual(undo().title, 'Нечего отменять');
+  // подарок
+  r = door(ids[1], 'pay', { gift: true });
+  assert.strictEqual(r.result.title, '🎁 Подарен · проходите');
+  assert.strictEqual(r.stats.cash, before.stats.cash);
+  assert.strictEqual(booking(ids[1])[21], 'да');
+  // отмена: зрителю сообщение, места свободны, «Отменить последнее» её не возвращает и не трогает подарок
+  n = mark();
+  assert.strictEqual(door(ids[2], 'cancel').result.title, 'Бронь отменена');
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').length, 1);
+  assert.strictEqual(undo().title, 'Отмену брони не вернуть');
+  assert(tickets(ids[1]).every((t) => t[4] === 'прошёл'));
+  // оплачено заранее: пропускаем по имени, без QR
+  botBtn(KOSTYA, 'rb|okok|' + ids[3]);
+  tkRunJobs();
+  const paid = list().list.paid.find((b) => b.id === ids[3]);
+  assert.deepStrictEqual([paid.name, paid.seats, paid.what], ['Гоша', 3, '3 чел.']);
+  assert.strictEqual(door(ids[3], 'pay').result.title, 'Уже выкуплена');
+  r = door(ids[3], 'in');
+  assert.strictEqual(r.result.title, 'Проходите · 3 чел.');
+  assert(tickets(ids[3]).every((t) => t[4] === 'прошёл') && !r.list.paid.some((b) => b.id === ids[3]));
+  assert.strictEqual(door(ids[3], 'in').result.title, 'Уже прошли');
+  assert.strictEqual(undo().title, 'Проход отменён');
+  assert(tickets(ids[3]).every((t) => t[4] === 'продан' && !t[9]));
+  // опоздавшие: бронь, продлённая до начала, держится ещё час и видна в «Бронях», потом снимается молча
+  at('30.12.2026 18:40');
+  rbTick();
+  assert.strictEqual(booking(ids[0])[12], 'ждёт оплаты');
+  botMsg(KOSTYA, '🎫 Брони');
+  assert(lastTo(TK_TOKEN, 'sendMessage', 111).payload.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'rb|o|' + ids[0]));
+  assert(list().list.wait.some((b) => b.id === ids[0]));
+  at('30.12.2026 19:00');
+  n = mark();
+  rbTick();
+  assert.strictEqual(booking(ids[0])[12], 'истекла');
+  assert(!since(n, RB_TOKEN, 'sendMessage').some((c) => String(c.payload.chat_id) === '990') && !since(n, TK_TOKEN, 'sendMessage').some((c) => c.payload.text.includes('Бронь снята')));
+  assert.strictEqual(door(ids[0], 'pay').result.title, 'Бронь уже не действует');
 });
 
 console.info('\nБронь: все проверки пройдены: ' + passed);

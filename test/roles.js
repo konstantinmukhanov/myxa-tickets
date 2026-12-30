@@ -181,6 +181,18 @@ ok('контакт для выкупа: свой у показа, иначе А�
   const rb = (b) => JSON.parse(tkDoPost({ parameter: { tk: 'rb' }, postData: { contents: JSON.stringify(Object.assign({ initData: initData(RB_TOKEN, view), v: 2 }, b)) } }).content);
   const n = mark();
   assert(rb({ action: 'book', show: 'F-2812-16', name: 'Мария', n: { 1: 1 } }).ok);
+  // брони в сканере: контролёр видит имя и сумму, может принять оплату, но не отменить и не подарить; чужой показ закрыт
+  const bid = rbBookings_().filter((b) => b.name === 'Мария' && b.show === 'F-2812-16').pop().id;
+  const show = tkShow_('F-2812-16');
+  const door = { id: '333', name: 'Петя', role: 'x', active: true, access: { 'F-2812-16': 'door' } };
+  const l = rbDoorList_(door, show).wait.find((b) => b.id === bid);
+  assert.deepStrictEqual([l.name, l.cancel, 'email' in l, 'contact' in l], ['Мария', false, false, false]);
+  assert.strictEqual(rbDoorBooking_(door, { id: bid, act: 'cancel' }).title, 'Отменять брони нельзя');
+  assert.strictEqual(rbDoorBooking_(door, { id: bid, act: 'pay', gift: true }).title, 'Дарить билеты нельзя');
+  const other = Object.assign({}, door, { access: { 'K-2612-15': 'door' } });
+  assert.deepStrictEqual(rbDoorList_(other, show), { wait: [], paid: [] });
+  assert.strictEqual(rbDoorBooking_(other, { id: bid, act: 'pay' }).title, 'Это не ваш показ');
+  assert.strictEqual(rbBooking_(bid).status, 'ждёт оплаты');
   const p = since(n, 'sendMessage', 902, RB_TOKEN)[0].payload;
   assert(p.text.includes('напишите Ксении') && !p.text.includes('Анастаси'), p.text);
   assert.deepStrictEqual(p.reply_markup.inline_keyboard[0][0], { text: 'Написать Ксении', url: 'https://t.me/ksenia' });

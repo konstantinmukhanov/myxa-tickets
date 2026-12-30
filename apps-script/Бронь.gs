@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 30.12.2026, 11:39'; // 314e26b8
+const RB_BUILD = 'версия 2 от 30.12.2026, 12:09'; // 4a1412a0
 
 const RB = {
   SHEET: 'Брони',
@@ -32,6 +32,8 @@ const RB = {
   CLOSE_DONATE_H: 2,        // …запись за донат — за 2 часа; у показа можно задать своё в колонке «Закрыть бронь за, ч»
   HOLD_H: 24,               // на выкуп — сутки…
   PAY_BEFORE_START_H: 2,    // …но не позже чем за 2 часа до начала
+  LATE_HOLD_MIN: 60,        // бронь, продлённую до начала показа, держим ещё столько минут
+  DOOR_LOG: { pay: 'бронь оплачена, прошли', gift: 'бронь подарена, прошли', in: 'бронь: прошли', cancel: 'бронь: отменена на входе' }, // записи журнала
   REMIND_BEFORE_DEADLINE_H: 3,
   REMIND_BEFORE_START_H: 24, // напоминание о спектакле — за сутки до начала
   MAX_SEATS: 6,
@@ -867,6 +869,166 @@ function rbSendTeam_(code, html) {
   rbTeamFor_(code).forEach(function (m) { tkSend_(m.id, html); });
 }
 
+/* ----- Брони в сканере, «Продажа на входе» ----- */
+
+/** До какого момента держим неоплаченную бронь. Продлена до начала показа — ещё RB.LATE_HOLD_MIN минут: зрители опаздывают. */
+function rbHoldTill_(b, start) {
+  const d = b.deadline.getTime();
+  return d >= start.getTime() ? d + RB.LATE_HOLD_MIN * 60e3 : d;
+}
+
+/**
+ * Брони показа для сканера: wait — ждут оплаты, paid — оплачены, подарены или записаны за донат, но ещё не вошли.
+ * Email и телефон зрителя сюда не попадают: список видит и контролёр.
+ */
+function rbDoorList_(member, show) {
+  const out = { wait: [], paid: [] };
+  if (!show || !tkCan_(member, 'scan', show)) return out;
+  const st = RB.STATUS;
+  const mine = rbBookings_().filter(function (b) { return b.show.toUpperCase() === show.code.toUpperCase() && rbIsLive_(b); });
+  if (!mine.length) return out;
+  const left = {}; // код билета → сколько человек по нему ещё не вошло
+  const sh = tkSheet_(TK.SHEET_TICKETS);
+  if (sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, TK.TICKETS_HEADERS.length).getValues().forEach(function (r) {
+      if (String(r[TK_T.status]) === TK.STATUS.SOLD) left[String(r[TK_T.code])] = tkPersons_(r[TK_T.type]);
+    });
+  }
+  const cancel = tkCan_(member, 'book', show);
+  mine.forEach(function (b) {
+    const row = { id: b.id, name: b.name, nick: b.nick, seats: b.seats };
+    if (b.status === st.WAIT) {
+      row.what = rbList_(b) + ' · ' + tkMoney_(b.sum) + ' дин.';
+      row.sum = b.sum;
+      row.cancel = cancel;
+      out.wait.push(row);
+      return;
+    }
+    row.seats = b.codes.reduce(function (n, c) { return n + (left[c] || 0); }, 0);
+    if (!row.seats) return; // все уже вошли
+    row.what = row.seats + ' чел.' + (b.gift ? ' · подарок' : b.kind === 'donate' ? ' · за донат' : '');
+    out.paid.push(row);
+  });
+  const byName = function (p, q) { return p.name.toLowerCase() < q.name.toLowerCase() ? -1 : 1; };
+  out.wait.sort(byName);
+  out.paid.sort(byName);
+  return out;
+}
+
+/**
+ * Бронь на входе. req: { id, act, gift, rid }; act: pay — оплатили и прошли (gift — подарили и прошли), in — билет уже есть, пропустить без QR,
+ * cancel — отменить. rid — номер нажатия: повтор после обрыва связи вернёт тот же ответ.
+ */
+function rbDoorBooking_(member, req) {
+  const act = ['pay', 'in', 'cancel'].indexOf(req.act) >= 0 ? req.act : '';
+  const gift = act === 'pay' && req.gift === true;
+  const rid = String(req.rid || '').replace(/[^\w-]/g, '').slice(0, 40);
+  const err = function (title, sub, level) { return { level: level || 'err', title: title, sub: sub || '' }; };
+  const lock = tkLock_();
+  if (!lock.tryLock(15000)) return err('Таблица занята', 'Попробуйте ещё раз через пару секунд.');
+  let b;
+  let show;
+  let res;
+  let line = '';
+  try {
+    const cache = CacheService.getScriptCache();
+    const ck = 'rb_door_' + member.id + '_' + rid;
+    const done = rid ? cache.get(ck) : null;
+    if (done) return JSON.parse(done);
+    b = act ? rbBooking_(req.id) : null;
+    if (!b) return err('Бронь не найдена', 'Откройте сканер заново.');
+    show = tkShow_(b.show);
+    if (!show) return err('Показ не найден', b.show);
+    if (!tkCan_(member, act === 'cancel' ? 'book' : gift ? 'gift' : 'scan', show)) {
+      return act !== 'pay' || !gift ? err(act === 'cancel' ? 'Отменять брони нельзя' : 'Это не ваш показ', 'Доступ назначает администратор.') : err('Дарить билеты нельзя', 'Вы контролёр на этом показе.');
+    }
+    const st = RB.STATUS;
+    const label = tkShowLabel_(show);
+    const now = new Date(rbNowMs_());
+    if (act === 'in') {
+      if (b.status !== st.PAID && b.status !== st.GOING) return err('Бронь не оплачена', b.name + ': ' + b.status, 'warn');
+      const sold = b.codes.map(tkFindTicket_).filter(function (t) { return t && t.status === TK.STATUS.SOLD; });
+      if (!sold.length) return err('Уже прошли', b.name, 'warn');
+      const sh = tkSheet_(TK.SHEET_TICKETS);
+      let n = 0;
+      sold.forEach(function (t) {
+        sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.IN);
+        sh.getRange(t.row, TK_T.inAt + 1, 1, 2).setValues([[now, member.name]]);
+        n += tkPersons_(t.type);
+      });
+      tkLog_(member, 'door', b.id, show.code, RB.DOOR_LOG.in, sold.map(function (t) { return t.code; }).join(' ') + ', ' + n + ' чел., по списку');
+      res = { level: 'ok', title: 'Проходите · ' + n + ' чел.', sub: b.name + ' · ' + label };
+    } else {
+      if (b.status !== st.WAIT) {
+        return err(b.status === st.PAID ? 'Уже ' + (b.gift ? 'подарена' : 'выкуплена') : 'Бронь уже не действует', b.name + (b.closedBy ? ' · ' + b.closedBy : ''), 'warn');
+      }
+      const stamp = member.name + ', ' + Utilities.formatDate(now, TK.TZ, 'dd.MM HH:mm');
+      if (act === 'cancel') {
+        const no = rbDrop_(b, member.name);
+        if (no) return err('Не получилось', no, 'warn');
+        tkLog_(member, 'door', b.id, show.code, RB.DOOR_LOG.cancel, b.seats + ' мест');
+        line = '✖ Отменена — ' + stamp;
+        res = { level: 'ok', title: 'Бронь отменена', sub: b.name + ' · освободилось: ' + rbSeatsWord_(b.seats) };
+      } else {
+        if (show.closed) return err('Продажи закрыты', label + ' — продавать на этот показ нельзя.');
+        const codes = rbIssueTickets_(b, show, member, gift, true);
+        if (gift) rbSet_(b, 'gift', 'да');
+        rbSet_(b, 'codes', codes.join(' '));
+        rbSet_(b, 'remDay', 'да'); // человек уже здесь, напоминать о спектакле незачем
+        rbClose_(b, st.PAID, member.name);
+        b.codes = codes;
+        b.gift = gift;
+        tkLog_(member, 'door', b.id, show.code, gift ? RB.DOOR_LOG.gift : RB.DOOR_LOG.pay, (gift ? 'бесплатно' : b.sum + ' дин.') + ', ' + b.seats + ' чел., билеты ' + codes.join(' '));
+        line = (gift ? '🎁 Подарено на входе — ' : '✅ Оплачено на входе — ') + stamp;
+        res = { level: 'ok', title: (gift ? '🎁 Подарен' : 'Оплачено · ' + tkMoney_(b.sum) + ' дин.') + ' · проходите', sub: b.name + ' · ' + b.seats + ' чел. · ' + label };
+      }
+    }
+    if (rid) cache.put(ck, JSON.stringify(res), 3600);
+  } finally {
+    lock.releaseLock();
+  }
+  // сообщения — после записи: сбой в них не должен выглядеть как неудачная оплата
+  try {
+    const start = rbStart_(show);
+    if (line) rbUpdateTeam_(b, show, start, line);
+    if (act === 'cancel') rbTell_(b, 'cancelled', rbTextCancelled_(b, show, start), show, start);
+  } catch (e) {
+    console.error(e && e.stack ? e.stack : e);
+  }
+  return res;
+}
+
+/** «Отменить последнее» в сканере, если последним была бронь (под блокировкой tkUndo_). result — запись журнала. */
+function rbDoorUndo_(member, id, result, details) {
+  const log = RB.DOOR_LOG;
+  if (result === log.cancel) return { level: 'warn', title: 'Отмену брони не вернуть', sub: 'Продайте билет кнопкой с ценой.' };
+  const b = rbBooking_(id);
+  if (!b || (b.status !== RB.STATUS.PAID && b.status !== RB.STATUS.GOING)) return { level: 'warn', title: 'Не получилось отменить', sub: 'Бронь уже изменилась после вашего действия.' };
+  const sh = tkSheet_(TK.SHEET_TICKETS);
+  const passed = b.codes.filter(function (c) { return result !== log.in || details.indexOf(c) >= 0; }).map(tkFindTicket_)
+    .filter(function (t) { return t && t.status === TK.STATUS.IN; });
+  if (!passed.length) return { level: 'warn', title: 'Не получилось отменить', sub: 'Билеты уже изменились после вашего действия.' };
+  if (result === log.in) {
+    passed.forEach(function (t) {
+      sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.SOLD);
+      sh.getRange(t.row, TK_T.inAt + 1, 1, 2).setValues([['', '']]);
+    });
+    return { level: 'ok', title: 'Проход отменён', sub: b.name };
+  }
+  passed.forEach(function (t) { sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.VOID); });
+  rbSet_(b, 'gift', '');
+  rbSet_(b, 'codes', '');
+  rbClose_(b, RB.STATUS.WAIT, '');
+  const fresh = rbBooking_(id);
+  const show = tkShow_(b.show);
+  try {
+    rbUpdateTeam_(fresh, show, rbStart_(show), '↩ Оплата на входе отменена — ' + member.name);
+  } catch (e) {
+    console.error(e && e.stack ? e.stack : e);
+  }
+  return { level: 'ok', title: 'Оплата отменена', sub: b.name + ' — бронь снова ждёт оплаты' };
+}
+
 /* ----- «🎫 Брони»: список кнопками, по нажатию — свежая копия сообщения о брони ----- */
 
 /** Брони для кнопок: кто ждёт выкупа и записи за донат (раньше срок — выше) или, если paid, уже выкупленные. Только показы, где человек ведёт брони. */
@@ -877,7 +1039,8 @@ function rbPickList_(member, paid) {
     if (!s.book || s.closed || !tkCan_(member, 'book', s)) return;
     const start = rbStart_(s);
     // выкупленные видны и после показа, пока продажи не закрыты: можно отметить «Это был подарок»
-    if (start && start.getTime() > now - (paid ? 7 * 864e5 : 0)) shows[s.code.toUpperCase()] = { show: s, start: start };
+    // ждущие оплаты — ещё час после начала: столько держится продлённая бронь
+    if (start && start.getTime() > now - (paid ? 7 * 864e5 : RB.LATE_HOLD_MIN * 60e3)) shows[s.code.toUpperCase()] = { show: s, start: start };
   });
   const st = RB.STATUS;
   return rbBookings_().filter(function (b) {
@@ -1164,8 +1327,8 @@ function rbMarkGift_(id, member, answer) {
   rbUpdateTeam_(b, show, rbStart_(show), '🎁 Подарок, денег нет — ' + member.name + ', ' + Utilities.formatDate(new Date(rbNowMs_()), TK.TZ, 'dd.MM HH:mm'));
 }
 
-/** Создать билеты по брони — проданные, подаренные или за донат (под блокировкой). Возвращает коды. */
-function rbIssueTickets_(b, show, member, gift) {
+/** Создать билеты по брони — проданные, подаренные или за донат (под блокировкой). inside — оплатили на входе и сразу прошли. Возвращает коды. */
+function rbIssueTickets_(b, show, member, gift, inside) {
   const sh = tkSheet_(TK.SHEET_TICKETS);
   const last = sh.getLastRow();
   const taken = {};
@@ -1176,7 +1339,7 @@ function rbIssueTickets_(b, show, member, gift) {
     let c;
     do { c = tkRandomCode_(); } while (taken[c]);
     taken[c] = 1;
-    rows.push([c, show.code, label, price, TK.STATUS.SOLD, b.id, now, now, member.name, '', '', gift ? 'да' : '']);
+    rows.push([c, show.code, label, price, inside ? TK.STATUS.IN : TK.STATUS.SOLD, b.id, now, now, member.name, inside ? now : '', inside ? member.name : '', gift ? 'да' : '']);
   };
   if (b.kind === 'donate') add(TK_DONATE + ' (на ' + b.seats + ')', 0); // один QR на всю компанию
   else [1, 2, 3, 4].forEach(function (k) { for (let i = 0; i < b.n[k]; i++) add(RB_KINDS[k].label, rbPrice_(show, k)); });
@@ -1307,10 +1470,10 @@ function rbTick() {
       const x = getShow(b.show);
       if (!x || !x.start) return;
       if (b.status === RB.STATUS.WAIT) {
-        if (now >= b.deadline.getTime()) {
+        if (now >= rbHoldTill_(b, x.start)) {
           rbClose_(b, RB.STATUS.EXPIRED, 'срок');
-          todo.push({ kind: 'expired', b: b, x: x });
-        } else if (!b.remDeadline && now >= b.deadline.getTime() - RB.REMIND_BEFORE_DEADLINE_H * 3600e3 && !muted(b)) {
+          todo.push({ kind: 'expired', b: b, x: x, quiet: now >= x.start.getTime() }); // спектакль уже идёт — зрителю не пишем
+        } else if (!b.remDeadline && now < x.start.getTime() && now >= b.deadline.getTime() - RB.REMIND_BEFORE_DEADLINE_H * 3600e3 && !muted(b)) {
           rbSet_(b, 'remDeadline', 'да');
           todo.push({ kind: 'deadline', b: b, x: x });
         }
@@ -1331,9 +1494,9 @@ function rbTick() {
       const show = t.x.show;
       const start = t.x.start;
       if (t.kind === 'expired') {
-        rbTell_(b, 'expired', rbTextExpired_(b, show, start), show, start);
+        if (!t.quiet) rbTell_(b, 'expired', rbTextExpired_(b, show, start), show, start);
         rbUpdateTeam_(b, show, start, '⌛ Снята по сроку');
-        rbSendTeam_(b.show, '⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
+        if (!t.quiet) rbSendTeam_(b.show, '⌛ Бронь снята по сроку · ' + tkEsc_(rbLabel_(show, start)) + ' · ' + tkEsc_(rbViewer_(b)) + ' · ' + rbSeatsWord_(b.seats) + ' освободилось');
       } else if (t.kind === 'deadline') {
         rbTell_(b, 'deadline', rbTextDeadline_(b, show, start), show, start);
       } else if (t.kind === 'day') {
