@@ -13,7 +13,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 1 от 29.12.2026, 11:18'; // 52dde6fb
+const RB_BUILD = 'версия 1 от 30.12.2026, 11:39'; // 9a5db760
 
 const RB = {
   SHEET: 'Брони',
@@ -139,6 +139,15 @@ function rbDeadline_(createdMs, start) {
   return new Date(Math.min(createdMs + RB.HOLD_H * 3600e3, start.getTime() - RB.PAY_BEFORE_START_H * 3600e3));
 }
 
+/**
+ * Срок выкупа у поздней брони (общая бронь на показ уже закрыта, бронирует команда):
+ * обычный, а если до него меньше часа — до начала показа.
+ */
+function rbLateDeadline_(now, start) {
+  const d = rbDeadline_(now, start);
+  return d.getTime() - now < 3600e3 ? new Date(start.getTime()) : d;
+}
+
 /** День, месяц и день недели (0 = вс) по времени Белграда. */
 function rbYmd_(date) {
   const p = Utilities.formatDate(date, TK.TZ, 'yyyy-MM-dd').split('-').map(Number);
@@ -259,16 +268,18 @@ function rbShows_() {
     .sort(function (a, b) { return a.start - b.start; });
 }
 
-function rbShowJson_(x, held) {
+/** late — человек из команды: ему бронь открыта до самого начала показа. */
+function rbShowJson_(x, held, late) {
   const s = x.show;
   const free = rbFree_(s, held);
+  const closes = late ? x.start : rbBookingClosesAt_(x.start);
   const prices = {};
   [1, 2, 3, 4].forEach(function (k) { if (rbPrice_(s, k) > 0) prices[k] = rbPrice_(s, k); });
   return {
     code: s.code, title: s.title, time: s.time, day: rbDay_(x.start), weekday: rbWeekdayFull_(x.start),
     date: tkShortDate_(s.date), age: s.age, venue: s.venue, addr: s.addr,
-    cap: s.cap, free: free, open: rbNowMs_() < rbBookingClosesAt_(x.start).getTime(),
-    closesAt: rbWhen_(rbBookingClosesAt_(x.start)), prices: prices, maxSeats: RB.MAX_SEATS,
+    cap: s.cap, free: free, open: rbNowMs_() < closes.getTime(),
+    closesAt: rbWhen_(closes), prices: prices, maxSeats: RB.MAX_SEATS,
   };
 }
 
@@ -332,10 +343,11 @@ function rbInit_(user) {
         list: rbListText_(b.n), seats: b.seats, sum: b.sum, gift: b.gift, deadline: rbWhen_(b.deadline),
       };
     });
+  const late = rbIsBooker_(tkMember_(user.id));
   return {
     ok: true,
     me: { name: [user.first_name, user.last_name].filter(Boolean).join(' '), nick: user.username ? '@' + user.username : '' },
-    shows: shows.map(function (x) { return rbShowJson_(x, held); }),
+    shows: shows.map(function (x) { return rbShowJson_(x, held, late); }),
     mine: mine,
     contacts: RB.CONTACTS.map(function (c) { return { label: c[0], url: 'https://t.me/' + c[1] }; }),
   };
@@ -378,7 +390,9 @@ function rbBook_(user, req) {
     start = show && show.book && !show.closed ? rbStart_(show) : null;
     if (!start) return { ok: false, error: 'show', message: 'Показ не найден.' };
     const now = rbNowMs_();
-    if (now >= rbBookingClosesAt_(start).getTime()) {
+    // общая бронь закрывается за сутки; те, кто ведёт брони, могут бронировать до начала показа
+    const late = now >= rbBookingClosesAt_(start).getTime();
+    if (late && !(now < start.getTime() && rbIsBooker_(tkMember_(user.id)))) {
       return { ok: false, error: 'closed', message: 'Бронирование на этот показ закрыто. Билеты можно купить на входе, если останутся места.' };
     }
     let sum = 0;
@@ -401,9 +415,10 @@ function rbBook_(user, req) {
     all.forEach(function (x) { taken[x.id] = 1; });
     let id;
     do { id = 'R' + tkRandomCode_().slice(0, RB.ID_LEN - 1); } while (taken[id]);
-    const deadline = rbDeadline_(now, start);
+    const deadline = late ? rbLateDeadline_(now, start) : rbDeadline_(now, start);
+    const reminded = late && deadline.getTime() - now <= (RB.REMIND_BEFORE_DEADLINE_H + 1) * 3600e3 ? 'да' : ''; // срок близко — напоминать сразу после брони незачем
     const row = [id, new Date(now), show.code, name, user.username ? '@' + user.username : '', String(user.id), n[1], n[2], n[3], n[4], seats, sum,
-      RB.STATUS.WAIT, deadline, '', '', '', '', '', rbClean_(req.src, 40), '[]', ''];
+      RB.STATUS.WAIT, deadline, reminded, '', '', '', '', rbClean_(req.src, 40), '[]', ''];
     const sh = rbSheet_();
     sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
     b = rbBooking_(id);
