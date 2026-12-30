@@ -804,7 +804,7 @@ ok('на входе: брони списком — оплатили, подар�
   // «Отменить последнее» возвращает бронь в ожидание
   assert.strictEqual(undo().title, 'Оплата отменена');
   assert(tickets(ids[0]).every((t) => t[4] === 'аннулирован'));
-  assert.deepStrictEqual([booking(ids[0])[12], booking(ids[0])[18]], ['ждёт оплаты', '']);
+  assert.deepStrictEqual([booking(ids[0])[12], booking(ids[0])[18], booking(ids[0])[15]], ['ждёт оплаты', '', '']);
   assert.strictEqual(list().stats.cash, before.stats.cash);
   assert.strictEqual(undo().title, 'Нечего отменять');
   // подарок

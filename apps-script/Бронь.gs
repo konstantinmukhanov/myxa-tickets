@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 30.12.2026, 12:09'; // 4a1412a0
+const RB_BUILD = 'версия 2 от 30.12.2026, 22:46'; // 201447eb
 
 const RB = {
   SHEET: 'Брони',
@@ -1018,6 +1018,7 @@ function rbDoorUndo_(member, id, result, details) {
   passed.forEach(function (t) { sh.getRange(t.row, TK_T.status + 1).setValue(TK.STATUS.VOID); });
   rbSet_(b, 'gift', '');
   rbSet_(b, 'codes', '');
+  rbSet_(b, 'remDay', ''); // человек ещё не пришёл: напоминание накануне снова нужно
   rbClose_(b, RB.STATUS.WAIT, '');
   const fresh = rbBooking_(id);
   const show = tkShow_(b.show);

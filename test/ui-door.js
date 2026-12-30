@@ -83,6 +83,17 @@ const booking = (id) => S.sheets['Брони'].rows.find((r) => r && r[0] === id
   assert.strictEqual((await page.evaluate(() => window.__ask)).pop(), 'Отменить бронь: Аля b>, 2 чел.? Зритель получит сообщение.'.replace('Аля b>', booking(ids[0])[3]));
   assert.strictEqual(booking(ids[0])[12], 'отменена');
   assert(!(await page.isVisible('#waitBox')));
+  // бронь сделали, пока сканер открыт: ↻ показывает её сразу
+  book(4, 'Гоша', { 1: 1 });
+  assert(!(await page.isVisible('#waitBox')));
+  await page.click('#reload');
+  await page.waitForSelector('#wait .bk');
+  assert((await page.textContent('#wait')).includes('Гоша') && !(await page.isDisabled('#reload')));
+  // и без нажатия — когда возвращаются в сканер
+  book(5, 'Даша', { 1: 1 });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => /Даша/.test(document.querySelector('#wait').textContent));
+  await shot('24-door-reload');
   // «Контроль»: только те, у кого билет уже есть
   await page.click('#mCheck');
   await page.waitForSelector('#paidBox:not(.hidden)');
