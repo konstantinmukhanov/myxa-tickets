@@ -728,6 +728,42 @@ ok('продлить бронь: админ и сотрудник, новый с
   assert.strictEqual(answerText(), 'Бронь уже снята по сроку');
 });
 
+ok('бронь закрыта по времени: команда бронирует до начала показа, зрители — нет', () => {
+  at('30.12.2026 11:40');
+  const GUEST = { id: 984, first_name: 'Гость', username: 'guest_g' };
+  const one = (u) => rb(u, { action: 'init' }).shows.find((s) => s.code === 'F-3012-16');
+  assert.strictEqual(one(GUEST).open, false);
+  assert(one(NASTYA).open && one(KOSTYA).open);
+  assert.strictEqual(one(KOSTYA).closesAt, 'ср, 30 декабря в 16:00');
+  assert.strictEqual(one(KSENIA).open, false, 'кто броней не ведёт — как зритель');
+  CacheService.getScriptCache().remove('rb_public');
+  assert.strictEqual(rbPublic_().shows.find((s) => s.code === 'F-3012-16').open, false, 'на сайте закрыта');
+  assert.strictEqual(rb(GUEST, { action: 'book', show: 'F-3012-16', name: 'Гость', n: { 1: 1 } }).error, 'closed');
+  assert.strictEqual(rb(KSENIA, { action: 'book', show: 'F-3012-16', name: 'Ксения', n: { 1: 1 } }).error, 'closed');
+  // администратор: срок — за 2 часа до показа, напоминания сразу после брони нет
+  const r = rb(NASTYA, { action: 'book', show: 'F-3012-16', name: 'Для Марии', n: { 1: 1 } });
+  assert(r.ok, JSON.stringify(r));
+  assert.strictEqual(r.booking.deadline, 'ср, 30 декабря в 14:00');
+  assert.strictEqual(booking(r.booking.id)[14], 'да');
+  let n = mark();
+  rbTick();
+  assert.strictEqual(since(n, RB_TOKEN, 'sendMessage').filter((c) => String(c.payload.chat_id) === String(NASTYA.id)).length, 0);
+  // выкуп: билет приходит тому, кто бронировал; отдельного напоминания накануне нет
+  n = mark();
+  botBtn(NASTYA, 'rb|okok|' + r.booking.id);
+  tkRunJobs();
+  assert.strictEqual(since(n, RB_TOKEN, 'sendPhoto').filter((c) => String(c.payload.chat_id) === String(NASTYA.id)).length, 1);
+  assert.strictEqual(booking(r.booking.id)[15], 'да');
+  // меньше трёх часов до начала: бронь действует до начала показа
+  at('30.12.2026 13:30');
+  const k = rb(KOSTYA, { action: 'book', show: 'F-3012-16', name: 'Для Петра', n: { 1: 1 } });
+  assert(k.ok, JSON.stringify(k));
+  assert.strictEqual(k.booking.deadline, 'ср, 30 декабря в 16:00');
+  botBtn(KOSTYA, 'rb|xx|' + k.booking.id);
+  at('30.12.2026 16:00');
+  assert.strictEqual(rb(KOSTYA, { action: 'book', show: 'F-3012-16', name: 'Поздно', n: { 1: 1 } }).ok, false);
+});
+
 console.info('\nБронь: все проверки пройдены: ' + passed);
 const errs = S.logs.filter((l) => l.startsWith('ERR'));
 console.info('Ошибок в журнале скрипта: ' + errs.length + (errs.length ? '\n' + errs.join('\n') : ''));

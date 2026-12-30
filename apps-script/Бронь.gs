@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 29.12.2026, 19:12'; // b2d0c9b6
+const RB_BUILD = 'версия 2 от 30.12.2026, 11:39'; // 314e26b8
 
 const RB = {
   SHEET: 'Брони',
@@ -235,6 +235,15 @@ function rbDeadline_(createdMs, start) {
   return new Date(Math.min(createdMs + RB.HOLD_H * 3600e3, start.getTime() - RB.PAY_BEFORE_START_H * 3600e3));
 }
 
+/**
+ * Срок выкупа у поздней брони (общая бронь на показ уже закрыта, бронирует команда):
+ * обычный, а если до него меньше часа — до начала показа.
+ */
+function rbLateDeadline_(now, start) {
+  const d = rbDeadline_(now, start);
+  return d.getTime() - now < 3600e3 ? new Date(start.getTime()) : d;
+}
+
 /** День, месяц и день недели (0 = вс) по времени Белграда. */
 function rbYmd_(date) {
   const p = Utilities.formatDate(date, TK.TZ, 'yyyy-MM-dd').split('-').map(Number);
@@ -387,17 +396,19 @@ function rbShowsFor_(v2) {
   return rbShows_(v2).filter(function (x) { return v2 || x.show.kind === 'buy'; });
 }
 
-function rbShowJson_(x, held, v2) {
+/** member — человек из команды: если он ведёт брони этого показа, бронь ему открыта до самого начала. */
+function rbShowJson_(x, held, v2, member) {
   const s = x.show;
   const own = s.book;
   const free = own ? rbFree_(s, held) : 0;
+  const closes = own && member && tkCan_(member, 'book', s) ? x.start : rbBookingClosesAt_(s, x.start);
   const prices = {};
   if (s.kind !== 'donate') [1, 2, 3, 4].forEach(function (k) { if (rbPrice_(s, k) > 0) prices[k] = rbPrice_(s, k); });
   const out = {
     code: s.code, title: s.title, time: s.time, day: rbDay_(x.start), weekday: rbWeekdayFull_(x.start),
     date: tkShortDate_(s.date), age: s.age, venue: s.venue, addr: s.addr,
-    cap: s.cap, free: free, open: own && rbNowMs_() < rbBookingClosesAt_(s, x.start).getTime(),
-    closesAt: rbWhen_(rbBookingClosesAt_(s, x.start)), prices: prices, maxSeats: RB.MAX_SEATS,
+    cap: s.cap, free: free, open: own && rbNowMs_() < closes.getTime(),
+    closesAt: rbWhen_(closes), prices: prices, maxSeats: RB.MAX_SEATS,
   };
   if (v2) { out.kind = s.kind; out.link = s.link; }
   return out;
@@ -484,10 +495,11 @@ function rbInit_(user, v2) {
         deadline: b.status === RB.STATUS.WAIT ? rbWhen_(b.deadline) : '', contact: rbBuyoutLink_(x.show),
       };
     });
+  const member = tkMember_(user.id);
   const out = {
     ok: true,
     me: { name: [user.first_name, user.last_name].filter(Boolean).join(' '), nick: user.username ? '@' + user.username : '' },
-    shows: rbShowsFor_(v2).map(function (x) { return rbShowJson_(x, held, v2); }),
+    shows: rbShowsFor_(v2).map(function (x) { return rbShowJson_(x, held, v2, member); }),
     mine: mine,
     contacts: [rbBuyoutLink_(null)],
   };
@@ -531,19 +543,24 @@ function rbCount_(req, kind) {
   return seats > RB.MAX_SEATS ? { message: big } : { n: n, seats: seats };
 }
 
-/** Можно ли сейчас бронировать на показ. Возвращает { show, start } или { error, message }. */
-function rbOpenShow_(code) {
+/**
+ * Можно ли сейчас бронировать на показ. Возвращает { show, start, late } или { error, message }.
+ * Общая бронь закрывается заранее; тот, кто ведёт брони показа, может бронировать в Telegram до его начала (late).
+ */
+function rbOpenShow_(code, who) {
   const show = tkShow_(code);
   const start = show && show.book && !show.closed ? rbStart_(show) : null;
   if (!start) return { error: 'show', message: 'Показ не найден.' };
-  if (rbNowMs_() >= rbBookingClosesAt_(show, start).getTime()) {
+  const late = rbNowMs_() >= rbBookingClosesAt_(show, start).getTime();
+  const member = late && who && who.channel === 'tg' ? tkMember_(who.chat) : null;
+  if (late && !(rbNowMs_() < start.getTime() && member && tkCan_(member, 'book', show))) {
     return {
       error: 'closed',
       message: show.kind === 'donate' ? 'Запись на этот показ закрыта.'
         : 'Бронирование на этот показ закрыто. Билеты можно купить на входе, если останутся места.',
     };
   }
-  return { show: show, start: start };
+  return { show: show, start: start, late: late };
 }
 
 function rbNoSeats_(free) {
@@ -569,7 +586,7 @@ function rbCreate_(who, req) {
   let show;
   let start;
   try {
-    const open = rbOpenShow_(req.show);
+    const open = rbOpenShow_(req.show, who);
     if (open.error) return { ok: false, error: open.error, message: open.message };
     show = open.show;
     start = open.start;
@@ -605,9 +622,12 @@ function rbCreate_(who, req) {
     all.forEach(function (x) { taken[x.id] = 1; });
     let id;
     do { id = 'R' + tkRandomCode_().slice(0, RB.ID_LEN - 1); } while (taken[id]);
+    const deadline = donate ? '' : open.late ? rbLateDeadline_(now, start) : rbDeadline_(now, start);
+    // срок близко — напоминать сразу после брони незачем
+    const reminded = deadline && open.late && deadline.getTime() - now <= (RB.REMIND_BEFORE_DEADLINE_H + 1) * 3600e3 ? 'да' : '';
     const key = who.channel === 'email' ? tkRandomCode_() + tkRandomCode_() + tkRandomCode_() : '';
     const row = [id, new Date(now), show.code, name, who.nick || '', who.chat || '', c.n[1], c.n[2], c.n[3], c.n[4], c.seats, sum,
-      donate ? RB.STATUS.GOING : RB.STATUS.WAIT, donate ? '' : rbDeadline_(now, start), '', '', '', '', '', rbClean_(req.src, 40), '[]', '',
+      donate ? RB.STATUS.GOING : RB.STATUS.WAIT, deadline, reminded, '', '', '', '', rbClean_(req.src, 40), '[]', '',
       donate ? 'донат' : 'выкуп', who.channel === 'email' ? 'email' : 'telegram', who.email || '', who.contact || '', key];
     const sh = rbSheet_();
     sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
