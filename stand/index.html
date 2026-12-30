@@ -38,6 +38,18 @@
     .quick button span { display: block; font-weight: 500; font-size: 14px; color: var(--hint); }
     .quick.gift button { border-color: #8e44ad; }
     .quick button:disabled { opacity: .5; }
+    .bk { border: 1px solid rgba(128,128,128,.35); border-radius: 12px; margin-bottom: 6px; overflow: hidden; }
+    .bk .h { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 11px 12px; font: 700 16px/1.3 inherit; font-family: inherit; }
+    .bk .h i { font-style: normal; font-weight: 500; color: var(--hint); }
+    .bk .h span { display: block; font-weight: 500; font-size: 14px; color: var(--hint); }
+    .bk .a { display: none; gap: 8px; padding: 0 12px 12px; }
+    .bk.open .a { display: flex; }
+    .bk .a button { flex: 1; border: 1px solid #1e8449; background: #1e8449; color: #fff; border-radius: 10px; padding: 12px 8px; font: 600 15px/1.2 inherit; font-family: inherit; }
+    .bk .a button.x { flex: 0 1 auto; border-color: rgba(128,128,128,.35); background: transparent; color: var(--text); }
+    .bk button:disabled { opacity: .5; }
+    #waitBox { margin: 0 0 12px; }
+    #paidBox { margin-top: 14px; }
+    #paidBox summary { font-weight: 600; padding: 8px 2px; }
     label.small { display: block; color: var(--hint); font-size: 13px; margin: 0 0 4px 2px; }
     select, input[type=text] { width: 100%; font: 16px inherit; padding: 11px 12px; border-radius: 10px;
       border: 1px solid rgba(128,128,128,.35); background: var(--bg); color: var(--text); }
@@ -85,6 +97,10 @@
       <button id="pMoney" class="on" type="button">💵 За деньги</button>
       <button id="pGift" class="gift" type="button">🎁 Подарить</button>
     </div>
+    <div class="hidden" id="waitBox">
+      <label class="small" id="waitT"></label>
+      <div id="wait"></div>
+    </div>
     <div class="quick hidden" id="quick">
       <label class="small">Без бумажного билета</label>
       <div class="q" id="quickBtns"></div>
@@ -104,6 +120,8 @@
       <label><input type="checkbox" id="cont" checked> Сканировать подряд</label>
       <button class="ghost" id="undo" type="button">↩ Отменить последнее</button>
     </div>
+
+    <details class="hidden" id="paidBox"><summary id="paidT"></summary><div id="paid"></div></details>
 
     <div id="recent"></div>
   </div>
@@ -144,6 +162,7 @@
       $('pGift').classList.toggle('on', on);
       $('pay').classList.toggle('hidden', mode !== 'door' || !current().gift);
       quick();
+      drawList();
     }
 
     const money = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' дин.';
@@ -155,6 +174,70 @@
       $('quick').classList.toggle('hidden', !types.length);
       $('quick').classList.toggle('gift', giving);
       $('quickBtns').innerHTML = types.map((t, i) => '<button type="button" data-i="' + i + '">' + forWhom(t.persons) + '<span>' + (giving ? 'бесплатно' : money(t.price)) + '</span></button>').join('');
+    }
+
+    // Брони показа: «ждут оплаты» — в «Продаже на входе», «оплачено, ещё не пришли» — там же и в «Контроле»
+    let list = null;
+    let opened = '';
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const people = (a) => a.reduce((n, b) => n + b.seats, 0);
+
+    function drawList() {
+      const wait = (mode === 'door' && list && list.wait) || [];
+      const paid = ((mode === 'door' || mode === 'check') && list && list.paid) || [];
+      const row = (b, btns) => '<div class="bk' + (opened === b.id ? ' open' : '') + '" data-id="' + esc(b.id) + '"><button type="button" class="h">' + esc(b.name) +
+        (b.nick ? ' <i>' + esc(b.nick) + '</i>' : '') + '<span>' + esc(b.what).replace(/(\d) (?=\d{3}|дин)/g, '$1\u00a0') + '</span></button><div class="a">' + btns + '</div></div>';
+      $('waitBox').classList.toggle('hidden', !wait.length);
+      $('waitT').textContent = 'Брони, ждут оплаты: ' + wait.length + ' (' + people(wait) + ' чел.)';
+      $('wait').innerHTML = wait.map((b) => row(b, '<button type="button" data-a="pay">' + (giving ? '🎁 Подарить, пропустить' : '✅ Оплатили, пропустить') + '</button>' +
+        (b.cancel ? '<button type="button" class="x" data-a="cancel">✖ Отменить</button>' : ''))).join('');
+      $('paidBox').classList.toggle('hidden', !paid.length);
+      $('paidT').textContent = 'Билет есть, ещё не пришли: ' + paid.length + ' (' + people(paid) + ' чел.)';
+      $('paid').innerHTML = paid.map((b) => row(b, '<button type="button" data-a="in">🚪 Пропустить без QR</button>')).join('');
+    }
+
+    function onList(e) {
+      const btn = e.target.closest('button');
+      const box = btn && btn.closest('.bk');
+      if (!box || busy) return;
+      const id = box.dataset.id;
+      const act = btn.dataset.a;
+      if (!act) { opened = opened === id ? '' : id; drawList(); return; }
+      const b = list.wait.concat(list.paid).find((x) => x.id === id);
+      if (act !== 'cancel') return booking(b, act);
+      const ask = 'Отменить бронь: ' + b.name + ', ' + b.seats + ' чел.? Зритель получит сообщение.';
+      if (tg && tg.showConfirm) tg.showConfirm(ask, (yes) => { if (yes) booking(b, act); });
+      else if (confirm(ask)) booking(b, act);
+    }
+
+    async function booking(b, act) {
+      if (busy) return;
+      busy = true;
+      const show = $('show').value, gift = act === 'pay' && giving;
+      $('scan').disabled = true;
+      document.querySelectorAll('.bk button, #quickBtns button').forEach((x) => { x.disabled = true; });
+      card('wait', 'Записываю…', '', '');
+      const k = ['b', b.id, act, gift].join('|');
+      pending[k] = pending[k] || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+      try {
+        const r = await call('door_booking', { show, id: b.id, act, gift, rid: pending[k] });
+        delete pending[k];
+        const res = r.ok ? r.result : { level: 'err', title: 'Ошибка', sub: r.message || r.error || 'Сервер не ответил' };
+        card(res.level, res.title, res.sub, '');
+        haptic(res.level);
+        remember(res, b.name);
+        if (r.stats && show === $('show').value) setStats(r.stats);
+        if (r.list && show === $('show').value) list = r.list;
+        if (res.level === 'ok') { opened = ''; giving = false; }
+      } catch (e) {
+        card('err', 'Нет связи', 'Проверьте интернет и нажмите ту же кнопку ещё раз: дважды не запишется.', '');
+        haptic('err');
+      } finally {
+        busy = false;
+        $('scan').disabled = false;
+        setGiving(giving);
+        window.scrollTo(0, 0);
+      }
     }
 
     const pending = {}; // номер нажатия, на которое ответ ещё не пришёл: повтор после обрыва связи не запишет билет дважды
@@ -242,8 +325,11 @@
       const code = $('show').value;
       if (!code) return;
       try {
-        const r = await call('stats', { show: code });
-        if (r.ok && (mode === 'check' || mode === 'door')) setStats(r.stats);
+        const r = await call('stats', { show: code, list: 1 });
+        if (!r.ok || busy || code !== $('show').value || (mode !== 'check' && mode !== 'door')) return;
+        setStats(r.stats);
+        list = r.list || null;
+        drawList();
       } catch (e) {}
     }
 
@@ -272,6 +358,7 @@
         haptic(res.level);
         remember(res, res.ticket ? res.ticket.code : String(text).slice(0, 12));
         if (res.stats) setStats(res.stats);
+        if (res.level === 'ok') setTimeout(loadStats, 0); // вошёл по QR — убрать из списка
         if (giving && res.level === 'ok') setGiving(false); // следующий билет — снова за деньги
         if (res.level === 'ok' && $('cont').checked) setTimeout(() => { if (!busy) scan(); }, 1300);
       } catch (e) {
@@ -339,10 +426,14 @@
     $('mGift').addEventListener('click', () => setMode('gift'));
     $('mCheck').addEventListener('click', () => setMode('check'));
     $('mDoor').addEventListener('click', () => setMode('door'));
-    $('show').addEventListener('change', () => { store.set('show', $('show').value); $('card').className = ''; setGiving(false); loadStats(); });
+    $('show').addEventListener('change', () => { store.set('show', $('show').value); $('card').className = ''; list = null; opened = ''; setGiving(false); loadStats(); });
     $('pMoney').addEventListener('click', () => { $('card').className = ''; setGiving(false); });
     $('pGift').addEventListener('click', () => { $('card').className = ''; setGiving(true); });
     $('quickBtns').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) doorSale(current().types[b.dataset.i]); });
+    $('wait').addEventListener('click', onList);
+    $('paid').addEventListener('click', onList);
+    // кто-то мог оплатить или войти через другой телефон
+    setInterval(() => { if (!busy && !document.hidden && shows.length && (mode === 'door' || mode === 'check')) loadStats(); }, 60000);
     $('scan').addEventListener('click', scan);
     $('go').addEventListener('click', () => { const v = $('manual').value.trim(); if (v) { $('manual').value = ''; handle(v); } });
     $('manual').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
