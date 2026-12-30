@@ -67,7 +67,9 @@
     #card .s { font-size: 15px; opacity: .95; }
     #card .c { font: 600 13px/1.3 ui-monospace, Menlo, monospace; opacity: .85; margin-top: 8px; }
     .row { display: flex; gap: 8px; align-items: center; }
-    .row input { flex: 1; }
+    .row input, .row select { flex: 1; min-width: 0; }
+    #reload { font-size: 20px; line-height: 1; padding: 11px 14px; }
+    #reload:disabled { opacity: .4; }
     .ghost { border: 1px solid rgba(128,128,128,.35); background: transparent; color: var(--text);
       border-radius: 10px; padding: 11px 14px; font: 600 15px/1 inherit; white-space: nowrap; }
     .opts { display: flex; justify-content: space-between; align-items: center; margin: 14px 2px 6px; font-size: 14px; }
@@ -91,7 +93,7 @@
 
     <div id="showBox">
       <label class="small" for="show">Показ на входе</label>
-      <select id="show"></select>
+      <div class="row"><select id="show"></select><button class="ghost" id="reload" type="button" aria-label="Обновить">↻</button></div>
     </div>
     <div class="pay hidden" id="pay">
       <button id="pMoney" class="on" type="button">💵 За деньги</button>
@@ -213,6 +215,7 @@
     async function booking(b, act) {
       if (busy) return;
       busy = true;
+      stale();
       const show = $('show').value, gift = act === 'pay' && giving;
       $('scan').disabled = true;
       document.querySelectorAll('.bk button, #quickBtns button').forEach((x) => { x.disabled = true; });
@@ -249,6 +252,7 @@
       const go = async () => {
         if (busy) return;
         busy = true;
+        stale();
         $('scan').disabled = true;
         $('quickBtns').querySelectorAll('button').forEach((b) => { b.disabled = true; });
         card('wait', 'Записываю…', '', '');
@@ -321,16 +325,25 @@
       if (atDoor) loadStats();
     }
 
+    let rev = 0; // номер последнего запроса: ответ, который ушёл до оплаты или прохода, уже устарел
+
+    function stale() { rev++; $('reload').disabled = false; }
+
     async function loadStats() {
       const code = $('show').value;
       if (!code) return;
+      const my = ++rev;
+      $('reload').disabled = true;
       try {
         const r = await call('stats', { show: code, list: 1 });
-        if (!r.ok || busy || code !== $('show').value || (mode !== 'check' && mode !== 'door')) return;
+        if (!r.ok || busy || my !== rev || code !== $('show').value || (mode !== 'check' && mode !== 'door')) return;
         setStats(r.stats);
         list = r.list || null;
         drawList();
-      } catch (e) {}
+      } catch (e) {
+      } finally {
+        if (my === rev) $('reload').disabled = false;
+      }
     }
 
     function remember(r, code) {
@@ -344,6 +357,7 @@
     async function handle(text) {
       if (busy) return;
       busy = true;
+      stale();
       $('scan').disabled = true;
       card('wait', 'Проверяю…', '', '');
       try {
@@ -432,8 +446,12 @@
     $('quickBtns').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) doorSale(current().types[b.dataset.i]); });
     $('wait').addEventListener('click', onList);
     $('paid').addEventListener('click', onList);
-    // кто-то мог оплатить или войти через другой телефон
-    setInterval(() => { if (!busy && !document.hidden && shows.length && (mode === 'door' || mode === 'check')) loadStats(); }, 60000);
+    // новая бронь, оплата или проход с другого телефона: список обновляется сам — раз в 20 секунд и когда возвращаются в сканер
+    const refresh = () => { if (!busy && !document.hidden && shows.length && (mode === 'door' || mode === 'check')) loadStats(); };
+    setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+    if (tg && tg.onEvent) tg.onEvent('activated', refresh);
+    $('reload').addEventListener('click', refresh);
     $('scan').addEventListener('click', scan);
     $('go').addEventListener('click', () => { const v = $('manual').value.trim(); if (v) { $('manual').value = ''; handle(v); } });
     $('manual').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
