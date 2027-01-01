@@ -18,7 +18,7 @@
  */
 
 // Версия кода: видна в служебном боте по /version. Руками не менять — ставит node stamp.js
-const RB_BUILD = 'версия 2 от 30.12.2026, 22:46'; // 201447eb
+const RB_BUILD = 'версия 2 от 01.01.2027, 14:43'; // 82900e75
 
 const RB = {
   SHEET: 'Брони',
@@ -1608,12 +1608,16 @@ function rbPhotoIds_(b, show) {
   }
 }
 
-/** Прислать билеты ещё раз. Готовая картинка уходит сразу; если её нет — простой QR с той же подписью. */
+/**
+ * Прислать билеты ещё раз. Готовая картинка уходит сразу. Если её нет (зрителя перенесли, оплатил на входе, билет старый) —
+ * сразу простой QR, а когда соберётся картинка, она встанет на его место в том же сообщении (rbFillImages_).
+ */
 function rbSendTicketsAgain_(b, show, start, chatId) {
   const items = rbItems_(b);
   if (!items.length) return !!rbTg_('sendMessage', { chat_id: String(chatId), text: 'Билет ещё готовится, пришлём его сюда через пару минут.' }).ok;
   const ids = rbPhotoIds_(b, show);
-  const rows = b.status === RB.STATUS.GOING ? rbGoingRows_(b, show) : rbMapKeyboard_([show]).inline_keyboard;
+  const rows = rbTicketRows_(b, show);
+  const plain = {}; // код → сообщение с простым QR, которое надо заменить
   let done = true;
   items.forEach(function (it, i) {
     const markup = i === items.length - 1 ? { inline_keyboard: rows } : null;
@@ -1629,13 +1633,79 @@ function rbSendTicketsAgain_(b, show, start, chatId) {
     } catch (err) {
       console.error(err && err.stack ? err.stack : err);
     }
-    if (r && r.ok) return;
+    if (r && r.ok) {
+      if (r.result && r.result.message_id) plain[it.code] = r.result.message_id;
+      return;
+    }
     // картинка не ушла совсем: на входе код можно ввести вручную
     const p = { chat_id: String(chatId), text: caption + '\n\nКартинка сейчас не открывается. Назовите этот код на входе.' };
     if (markup) p.reply_markup = markup;
     if (!rbTg_('sendMessage', p).ok) done = false;
   });
+  if (Object.keys(plain).length && show.tgTpl && !CacheService.getScriptCache().get('rb_noimg_' + b.id)) {
+    try {
+      tkEnqueue_({ kind: 'rbtickets', fill: plain, id: b.id, chat: String(chatId) });
+    } catch (err) { // очередь занята — у зрителя остаётся простой QR, он рабочий
+      console.error(err && err.stack ? err.stack : err);
+    }
+  }
   return done;
+}
+
+/** Кнопки под билетом из «Моих билетов» (под последним, если билетов несколько). */
+function rbTicketRows_(b, show) {
+  return b.status === RB.STATUS.GOING ? rbGoingRows_(b, show) : rbMapKeyboard_([show]).inline_keyboard;
+}
+
+/**
+ * Задание из очереди: заменить простые QR настоящими билетами в тех же сообщениях. job: { id, chat, fill: { код: message_id } }.
+ * Сбой зрителю не виден: у него остаётся рабочий QR.
+ */
+function rbFillImages_(job) {
+  try {
+    const b = rbBooking_(job.id);
+    const show = b && rbIsLive_(b) ? tkShow_(b.show) : null;
+    const start = show ? rbStart_(show) : null;
+    if (!start) return;
+    const items = rbItems_(b);
+    const todo = items.filter(function (it) { return job.fill[it.code]; });
+    const ids = rbPhotoIds_(b, show); // пока ждали очереди, картинки могли уже собраться
+    const need = todo.filter(function (it) { return !ids[it.code]; });
+    const blobs = {};
+    if (need.length) rbTicketImages_(show, start, need).forEach(function (img, i) { blobs[need[i].code] = img; });
+    todo.forEach(function (it) {
+      const last = it.code === items[items.length - 1].code;
+      const r = rbSwapPhoto_(job.chat, job.fill[it.code], blobs[it.code] || ids[it.code], rbCaption_(show, it), last ? { inline_keyboard: rbTicketRows_(b, show) } : null);
+      const sizes = (r.ok && r.result && r.result.photo) || [];
+      if (sizes.length) ids[it.code] = sizes[sizes.length - 1].file_id;
+      else if (!r.ok) console.warn('билет ' + it.code + ' не заменился: ' + (r.description || ''));
+    });
+    if (!need.length) return;
+    const lock = tkLock_();
+    lock.waitLock(20000);
+    try { rbSet_(rbBooking_(b.id), 'photos', JSON.stringify({ mark: rbPhotoMark_(show), ids: ids })); } finally { lock.releaseLock(); }
+  } catch (err) {
+    console.error(err && err.stack ? err.stack : err);
+    CacheService.getScriptCache().put('rb_noimg_' + job.id, '1', 600); // не собирать заново при каждом нажатии
+  }
+}
+
+/** Заменить картинку в отправленном сообщении. photo — новая картинка (blob) или file_id. */
+function rbSwapPhoto_(chatId, messageId, photo, caption, markup) {
+  const isId = typeof photo === 'string';
+  const payload = {
+    chat_id: String(chatId), message_id: String(messageId),
+    media: JSON.stringify({ type: 'photo', media: isId ? photo : 'attach://pic', caption: caption }),
+  };
+  if (!isId) payload.pic = photo;
+  if (markup) payload.reply_markup = JSON.stringify(markup);
+  const token = PropertiesService.getScriptProperties().getProperty('BOT_TOKEN');
+  const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/editMessageMedia', { method: 'post', muteHttpExceptions: true, payload: payload });
+  try {
+    return JSON.parse(res.getContentText());
+  } catch (err) {
+    return { ok: false, description: res.getContentText() };
+  }
 }
 
 /** Для /start, /my и /afisha: сообщение с кнопкой «Открыть афишу». Если в афише пусто — ничего не шлём и возвращаем false. */
@@ -2067,6 +2137,7 @@ function rbTextDayBefore_(b, show, start) {
 
 /** Задание из очереди tkRunJobs: отправить зрителю билеты по выкупленной брони или записи за донат. */
 function rbSendTickets_(job) {
+  if (job.fill) return rbFillImages_(job); // билет уже у зрителя, нужно заменить простой QR картинкой
   const b = rbBooking_(job.id);
   if (!b) throw new Error('бронь ' + job.id + ' не найдена.');
   if (b.status !== RB.STATUS.PAID && b.status !== RB.STATUS.GOING) return; // пока билет собирался, запись отменили
@@ -2118,8 +2189,8 @@ function rbSendTickets_(job) {
       const sizes = (r.result && r.result.photo) || [];
       if (sizes.length) ids[it.code] = sizes[sizes.length - 1].file_id; // самый крупный размер
     });
-    try { // не записалось — «Мои билеты» пришлёт простой QR
-      rbSet_(rbBooking_(b.id), 'photos', JSON.stringify({ mark: rbPhotoMark_(show), ids: ids }));
+    try { // не записалось — «Мои билеты» пришлёт простой QR и соберёт картинку заново; запасные QR (why) не запоминаем
+      if (!why) rbSet_(rbBooking_(b.id), 'photos', JSON.stringify({ mark: rbPhotoMark_(show), ids: ids }));
     } catch (err) {
       console.error(err && err.stack ? err.stack : err);
     }

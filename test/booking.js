@@ -845,6 +845,49 @@ ok('на входе: брони списком — оплатили, подар�
   assert.strictEqual(door(ids[0], 'pay').result.title, 'Бронь уже не действует');
 });
 
+ok('«Мои билеты» без готовой картинки: сразу QR, потом на его месте билет; дальше — сразу билет', () => {
+  at('29.12.2026 10:00');
+  const ZOYA = { id: 995, first_name: 'Зоя', username: 'zoya_img' };
+  const r = rb(ZOYA, { action: 'book', show: 'F-3012-18', name: 'Зоя', n: { 1: 1, 2: 1 } });
+  assert(r.ok, JSON.stringify(r));
+  const id = r.booking.id;
+  botBtn(KOSTYA, 'rb|okok|' + id);
+  tkRunJobs();
+  rbSet_(rbBooking_(id), 'photos', JSON.stringify({ mark: 'другой показ', ids: {} })); // как после переноса
+  const mine = (n) => S.tg.slice(n).filter((c) => c.token === RB_TOKEN && String(c.payload.chat_id) === '995');
+  const again = () => { const n = mark(); assert(rbSendMine_(995)); return n; };
+  let n = again();
+  assert.deepStrictEqual(mine(n).map((c) => [c.method, c.payload.photo.kind]), [['sendPhoto', 'png'], ['sendPhoto', 'png']]);
+  // нажали второй раз, не дождавшись: собираем один раз, заменяем в обоих местах
+  again();
+  const before = mark();
+  tkRunJobs();
+  const swaps = mine(before);
+  assert.deepStrictEqual(swaps.map((c) => c.method), Array(4).fill('editMessageMedia'));
+  const media = swaps.map((c) => JSON.parse(c.payload.media));
+  assert.deepStrictEqual(swaps.map((c) => !!c.payload.pic), [true, true, false, false], 'второй раз — уже готовые картинки');
+  assert(media[0].media === 'attach://pic' && swaps[0].payload.pic.kind === 'png-ticket' && media[0].caption.includes('30.12, 18:00'));
+  assert.deepStrictEqual(swaps.map((c) => !!c.payload.reply_markup), [false, true, false, true], 'карта остаётся под последним');
+  assert.deepStrictEqual(swaps.map((c) => Number(c.payload.message_id)).sort((a, b) => a - b).length, new Set(swaps.map((c) => c.payload.message_id)).size);
+  // дальше — сразу билет, без очереди
+  n = again();
+  assert(mine(n).every((c) => c.method === 'sendPhoto' && /^swap/.test(c.payload.photo)));
+  assert.strictEqual(JSON.parse(S.props.TK_JOBS || '[]').length, 0);
+  // макет не открывается: остаётся QR, команде и зрителю ничего не пишем, каждое нажатие заново не собирает
+  rbSet_(rbBooking_(id), 'photos', '');
+  const real = globalThis.rbTicketImages_;
+  let tries = 0;
+  globalThis.rbTicketImages_ = () => { tries++; throw new Error('проверка сбоя'); };
+  again();
+  n = mark();
+  tkRunJobs();
+  assert.strictEqual(S.tg.length, n);
+  again();
+  tkRunJobs();
+  globalThis.rbTicketImages_ = real;
+  assert.strictEqual(tries, 1);
+});
+
 console.info('\nБронь: все проверки пройдены: ' + passed);
 const errs = S.logs.filter((l) => l.startsWith('ERR'));
 console.info('Ошибок в журнале скрипта: ' + errs.length + (errs.length ? '\n' + errs.join('\n') : ''));
